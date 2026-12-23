@@ -316,13 +316,13 @@ function renderTestLog(){
   $("testLog").classList.toggle("hidden",!on);
   $("testRow").classList.toggle("hidden",!on);
   if(on) $("testLog").textContent = (SET.testLog&&SET.testLog.length)
-    ? SET.testLog.map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}`).join("\n")
+    ? SET.testLog.map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}${e.meta?` | ${e.meta}`:""}`).join("\n")
     : "No attempts yet. Practice, then compare engines here.";
 }
-function logTest(engine,target,heard,outcome){
+function logTest(engine,target,heard,outcome,meta){
   if(!SET.testMode) return;
   SET.testLog=SET.testLog||[];
-  SET.testLog.push({engine,target,heard,outcome,at:new Date().toISOString()});
+  SET.testLog.push({engine,target,heard,outcome,meta:meta||"",at:new Date().toISOString()});
   if(SET.testLog.length>80) SET.testLog=SET.testLog.slice(-80);
   saveSet(); renderTestLog();
 }
@@ -335,7 +335,7 @@ function initSettingsUI(){
   $("testMode").onchange=e=>{ SET.testMode=e.target.checked; saveSet(); renderTestLog(); };
   $("clearLogBtn").onclick=()=>{ SET.testLog=[]; saveSet(); renderTestLog(); };
   $("copyLogBtn").onclick=async()=>{
-    const text=(SET.testLog||[]).map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}`).join("\n");
+    const text=(SET.testLog||[]).map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}${e.meta?` | ${e.meta}`:""}`).join("\n");
     try{ await navigator.clipboard.writeText(text); $("dlStatus").textContent="רישום הבדיקה הועתק 📋"; }catch(e){}
   };
   renderTestLog();
@@ -370,7 +370,9 @@ function wordScore(target,heard){
   if((CONFUSIONS[target]||[]).includes(heard)) return 0.95;
   if(target+"s"===heard||heard+"s"===target) return 0.95;
   const sim=1-editDist(target,heard)/Math.max(target.length,heard.length);
-  if(phonKey(target)&&phonKey(target)===phonKey(heard)) return Math.max(sim,0.85);
+  // Same consonant skeleton but different vowel (dad/dead, pen/pin, cat/kit)
+  // is "very close", never "correct": cap at 0.8, below the 0.85 bar.
+  if(phonKey(target)&&phonKey(target)===phonKey(heard)) return Math.max(sim,0.8);
   return sim;
 }
 // Returns {outcome: correct|close|notcaptured, good, total, perWord:[scores]}
@@ -382,11 +384,18 @@ function matchTarget(targetText,heardText){
   const good=perWord.filter(s=>s>=0.8).length;
   let outcome;
   if(perWord.every(s=>s>=0.85)) outcome="correct";
+  else if(target.length===1){
+    // One short word: "close" only if some heard word starts with the same
+    // initial sound and scores decently (book/look, dad/bed are not close).
+    const t0=phonKey(target[0])[0]||target[0][0];
+    const closeOk=heard.some(h=>((phonKey(h)[0]||h[0])===t0)&&wordScore(target[0],h)>=0.5);
+    outcome=closeOk?"close":"notcaptured";
+  }
   else if(avg>=0.55||good>0) outcome="close";
   else outcome="notcaptured";
   return {outcome,good,total:target.length,perWord,avg};
 }
-function showResult(engineLabel,heardText){
+function showResult(engineLabel,heardText,meta){
   const target=item()[0];
   const m=matchTarget(target,heardText);
   $("heard").textContent = heardText ? "שמעתי: “"+heardText+"”" : "";
@@ -397,7 +406,7 @@ function showResult(engineLabel,heardText){
     el.classList.toggle("good",s>=0.8);
     el.classList.toggle("retry",s<0.8);
   });
-  logTest(engineLabel,target,heardText,m.outcome);
+  logTest(engineLabel,target,heardText,m.outcome,meta);
   award(m.good,m.total,false,m.outcome);
   return m;
 }
@@ -584,7 +593,9 @@ async function recordClip(){
   micState="opening"; micCancel=false; const gen=++micGen; micUI("opening");
   $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
   let stream;
-  try{ stream=await navigator.mediaDevices.getUserMedia({audio:true}); }
+  // Raw audio: Chrome's noise suppression / AGC can eat the onset of a short
+  // word from a quiet child voice, which is exactly the failing case.
+  try{ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}}); }
   catch(e){
     if(gen!==micGen) throw new Error("cancelled");
     micBroken=true; resetMic();
@@ -600,9 +611,15 @@ async function recordClip(){
   const src=actx.createMediaStreamSource(stream);
   const analyser=actx.createAnalyser(); analyser.fftSize=1024; src.connect(analyser);
   const chunks=[]; const mr=new MediaRecorder(stream);
-  mr.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
-  const done=new Promise((resolve,reject)=>{ clipRec={stream,actx,mr,chunks,resolve,reject,poll:null,heard:false,lastVoice:0,startedAt:Date.now()}; });
+  let firstChunk; const firstData=new Promise(r=>{ firstChunk=r; });
+  mr.ondataavailable=e=>{ if(e.data.size){ chunks.push(e.data); firstChunk(); } };
+  const done=new Promise((resolve,reject)=>{ clipRec={stream,actx,mr,chunks,resolve,reject,poll:null,heard:false,firstVoice:0,lastVoice:0,startedAt:Date.now(),peak:0}; });
   mr.start(100);
+  // Green "speak now" only once the recorder is truly capturing, so the word
+  // onset is never spoken into a not-yet-live microphone.
+  await Promise.race([firstData,new Promise(r=>setTimeout(r,500))]);
+  if(gen!==micGen||micState!=="opening"){ stream.getTracks().forEach(t=>t.stop()); throw new Error("cancelled"); }
+  clipRec.startedAt=Date.now();
   micState="live"; micUI("live");
   if(navigator.vibrate) navigator.vibrate(60);
   const buf=new Uint8Array(analyser.fftSize);
@@ -613,9 +630,14 @@ async function recordClip(){
     let sum=0; for(let i=0;i<buf.length;i++){ const v=(buf[i]-128)/128; sum+=v*v; }
     const rms=Math.sqrt(sum/buf.length);
     const now=Date.now();
-    if(rms>0.045){ clipRec.heard=true; clipRec.lastVoice=now; }
+    if(rms>clipRec.peak) clipRec.peak=rms;
+    if(rms>0.02){ if(!clipRec.heard) clipRec.firstVoice=now; clipRec.heard=true; clipRec.lastVoice=now; }
+    // Short targets get a longer trailing-silence window and a minimum
+    // recording time after first voice, so a single word is never cut short.
+    const shortTarget=words(item()[0]).length<=2;
+    const silenceMs=shortTarget?1800:SILENCE_MS;
     if(!clipRec.heard && now-clipRec.startedAt>NO_SPEECH_MS) stopClip("nospeech");
-    else if(clipRec.heard && now-clipRec.lastVoice>SILENCE_MS) stopClip("silence");
+    else if(clipRec.heard && now-clipRec.lastVoice>silenceMs && now-clipRec.firstVoice>900) stopClip("silence");
     else if(now-clipRec.startedAt>cap) stopClip("cap");
   },90);
   return done;
@@ -634,7 +656,8 @@ function stopClip(reason){
       const decoded=await c.actx.decodeAudioData(raw);
       try{c.actx.close();}catch(e){}
       const float16k=await to16kMono(decoded);
-      c.resolve({float16k:trimSilence(float16k),wavBlob:encodeWav(trimSilence(float16k))});
+      const prep=prepareClip(float16k);
+      c.resolve({float16k:prep.audio,altFloat:prep.alt,wavBlob:encodeWav(prep.audio),meta:prep.meta});
     }catch(e){ c.reject(e); }
   };
   try{ c.mr.stop(); }catch(e){ clipRec=null; c.reject(e); }
@@ -646,13 +669,42 @@ async function to16kMono(decoded){
   const rendered=await off.startRendering();
   return rendered.getChannelData(0);
 }
-function trimSilence(x){
-  const thresh=0.012, pad=1600; // keep 0.1s padding each side
+// Short-word fix (Dec 2026 test log: Mom->"M", Book->"Lock", Cat->"C"):
+// the old pipeline trimmed to ~0.3s with 0.1s margins and no gain, and
+// Moonshine returned single letters. Now: gentle adaptive trim keeping
+// 0.35s margins, peak-normalize quiet child speech, then pad 0.5s of
+// silence both ends and enforce a 1.4s minimum clip, which ASR models
+// handle far better than a bare short word.
+function peakOf(x){ let p=0; for(let i=0;i<x.length;i++){ const a=Math.abs(x[i]); if(a>p)p=a; } return p; }
+function normalizeGain(x){
+  const p=peakOf(x); if(p<0.02) return x;
+  const g=Math.min(8,0.85/p); if(g<=1.05) return x;
+  const y=new Float32Array(x.length);
+  for(let i=0;i<x.length;i++) y[i]=Math.max(-1,Math.min(1,x[i]*g));
+  return y;
+}
+function padSilence(x,sec){
+  const pad=Math.round(sec*16000), minLen=Math.round(1.4*16000);
+  const extra=Math.max(0,minLen-(x.length+pad*2));
+  const y=new Float32Array(x.length+pad*2+extra);
+  y.set(x,pad+Math.floor(extra/2));
+  return y;
+}
+function gentleTrim(x){
+  const p=peakOf(x), thresh=Math.min(0.012,Math.max(0.004,p*0.04)), pad=5600; // 0.35s margins
   let a=0,b=x.length-1;
   while(a<x.length&&Math.abs(x[a])<thresh) a++;
   while(b>a&&Math.abs(x[b])<thresh) b--;
   if(a>=b) return x;
   return x.slice(Math.max(0,a-pad),Math.min(x.length,b+pad));
+}
+function prepareClip(x){
+  const rawPeak=peakOf(x);
+  const audio=padSilence(normalizeGain(gentleTrim(x)),0.5);
+  // Alt variant for a second Moonshine pass: untrimmed, normalized, padded.
+  const alt=padSilence(normalizeGain(x),0.5);
+  const meta=`clip ${(x.length/16000).toFixed(1)}s peak ${rawPeak.toFixed(2)}`;
+  return {audio,alt,meta};
 }
 function encodeWav(float16k){
   const n=float16k.length, buf=new ArrayBuffer(44+n*2), v=new DataView(buf);
@@ -710,17 +762,26 @@ async function runClipEngine(engine){
   try{ clip=await recordClip(); }
   catch(e){ if(e.message!=="cancelled"&&e.message!=="mic-blocked") $("feedback").textContent="💛 משהו לא עבד, נסי שוב"; resetMic(); return; }
   resetMic();
-  if(!clip){ showResult(engine==="groq"?"Groq":moonModelLabel||"Moonshine",""); return; }
+  if(!clip){ showResult(engine==="groq"?"Groq":moonModelLabel||"Moonshine","","no-speech"); return; }
   $("micLabel").textContent="רגע, בודקת מה שמעתי… 🎧";
   try{
     if(engine==="groq"){
       const text=await transcribeGroq(clip.wavBlob);
-      showResult("Groq",text);
+      showResult("Groq",text,clip.meta);
     }else{
       let text="",label=moonModelLabel||"Moonshine";
       try{ text=await transcribeMoonshine(clip.float16k); }
       catch(e){ text=""; }
-      const m=matchTarget(item()[0],text);
+      let m=matchTarget(item()[0],text);
+      // Second pass on the untrimmed clip when the first heard nothing
+      // usable: trimming is the prime suspect for single short words.
+      if(m.outcome==="notcaptured"&&clip.altFloat){
+        try{
+          const t2=await transcribeMoonshine(clip.altFloat);
+          const m2=matchTarget(item()[0],t2);
+          if(m2.avg>m.avg){ text=t2; m=m2; }
+        }catch(e){}
+      }
       // Unsure (empty / not captured) + key set + auto -> Groq second opinion.
       if(engine==="auto"&&m.outcome==="notcaptured"&&(SET.groqKey||"").trim()){
         try{
@@ -730,11 +791,11 @@ async function runClipEngine(engine){
       }
       if(!text&&engine==="auto"&&!(SET.groqKey||"").trim()){
         // Moonshine heard nothing usable: honest note, Google next tap.
-        showResult(label,"");
+        showResult(label,"",clip.meta);
         $("engineTag").textContent="מנוע: "+label+" · אם זה חוזר, אפשר לנסות מנוע גוגל בהגדרות למטה";
         return;
       }
-      showResult(label,text);
+      showResult(label,text,clip.meta);
     }
   }catch(e){
     if(engine==="groq") $("feedback").textContent="💛 Groq לא ענה (אולי מפתח או חיבור). Moonshine עובד בלי מפתח, בחרי אותו בהגדרות למטה";
