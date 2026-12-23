@@ -94,6 +94,7 @@
       <div class="row hidden" id="testRow" style="justify-content:flex-start">
         <button class="btn ghost" id="copyLogBtn">📋 העתקת רישום הבדיקה</button>
         <button class="btn ghost" id="clearLogBtn">ניקוי רישום</button>
+        <button class="btn ghost" id="playClipBtn">▶ השמעת ההקלטה האחרונה</button>
       </div>
     </div>
     <p class="sub" style="margin-top:18px">ההתקדמות נשמרת בטלפון הזה 💛</p>
@@ -334,6 +335,7 @@ function initSettingsUI(){
   $("groqKey").onchange=e=>{ SET.groqKey=e.target.value.trim(); saveSet(); };
   $("testMode").onchange=e=>{ SET.testMode=e.target.checked; saveSet(); renderTestLog(); };
   $("clearLogBtn").onclick=()=>{ SET.testLog=[]; saveSet(); renderTestLog(); };
+  $("playClipBtn").onclick=()=>{ if(lastClipUrl){ new Audio(lastClipUrl).play(); } else { $("dlStatus").textContent="עוד אין הקלטה להשמעה, תרגלו פעם אחת קודם 🎤"; } };
   $("copyLogBtn").onclick=async()=>{
     const text=(SET.testLog||[]).map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}${e.meta?` | ${e.meta}`:""}`).join("\n");
     try{ await navigator.clipboard.writeText(text); $("dlStatus").textContent="רישום הבדיקה הועתק 📋"; }catch(e){}
@@ -576,7 +578,7 @@ async function transcribeMoonshine(float16k){
 }
 
 // ---------- Raw clip recording (same clip reusable across engines) ----------
-let clipRec=null;
+let clipRec=null, lastClipUrl="";
 function cancelClip(){
   if(!clipRec) return;
   const c=clipRec; clipRec=null;
@@ -593,9 +595,10 @@ async function recordClip(){
   micState="opening"; micCancel=false; const gen=++micGen; micUI("opening");
   $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
   let stream;
-  // Raw audio: Chrome's noise suppression / AGC can eat the onset of a short
-  // word from a quiet child voice, which is exactly the failing case.
-  try{ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}}); }
+  // Chrome default audio processing (noise suppression / AGC on). Turning
+  // these off (Dec 2026) raised the noise floor above the trim threshold,
+  // so Moonshine got 3-4s of noise and returned empty. Defaults worked.
+  try{ stream=await navigator.mediaDevices.getUserMedia({audio:true}); }
   catch(e){
     if(gen!==micGen) throw new Error("cancelled");
     micBroken=true; resetMic();
@@ -631,13 +634,9 @@ async function recordClip(){
     const rms=Math.sqrt(sum/buf.length);
     const now=Date.now();
     if(rms>clipRec.peak) clipRec.peak=rms;
-    if(rms>0.02){ if(!clipRec.heard) clipRec.firstVoice=now; clipRec.heard=true; clipRec.lastVoice=now; }
-    // Short targets get a longer trailing-silence window and a minimum
-    // recording time after first voice, so a single word is never cut short.
-    const shortTarget=words(item()[0]).length<=2;
-    const silenceMs=shortTarget?1800:SILENCE_MS;
+    if(rms>0.045){ if(!clipRec.heard) clipRec.firstVoice=now; clipRec.heard=true; clipRec.lastVoice=now; }
     if(!clipRec.heard && now-clipRec.startedAt>NO_SPEECH_MS) stopClip("nospeech");
-    else if(clipRec.heard && now-clipRec.lastVoice>silenceMs && now-clipRec.firstVoice>900) stopClip("silence");
+    else if(clipRec.heard && now-clipRec.lastVoice>SILENCE_MS) stopClip("silence");
     else if(now-clipRec.startedAt>cap) stopClip("cap");
   },90);
   return done;
@@ -657,7 +656,7 @@ function stopClip(reason){
       try{c.actx.close();}catch(e){}
       const float16k=await to16kMono(decoded);
       const prep=prepareClip(float16k);
-      c.resolve({float16k:prep.audio,altFloat:prep.alt,wavBlob:encodeWav(prep.audio),meta:prep.meta});
+      const wav=encodeWav(prep.audio); lastClipUrl=URL.createObjectURL(wav); c.resolve({float16k:prep.audio,wavBlob:wav,meta:prep.meta});
     }catch(e){ c.reject(e); }
   };
   try{ c.mr.stop(); }catch(e){ clipRec=null; c.reject(e); }
@@ -669,42 +668,38 @@ async function to16kMono(decoded){
   const rendered=await off.startRendering();
   return rendered.getChannelData(0);
 }
-// Short-word fix (Dec 2026 test log: Mom->"M", Book->"Lock", Cat->"C"):
-// the old pipeline trimmed to ~0.3s with 0.1s margins and no gain, and
-// Moonshine returned single letters. Now: gentle adaptive trim keeping
-// 0.35s margins, peak-normalize quiet child speech, then pad 0.5s of
-// silence both ends and enforce a 1.4s minimum clip, which ASR models
-// handle far better than a bare short word.
+// Audio prep = last known-good pipeline (sentences transcribed well):
+// simple fixed-threshold trim, 0.1s margins, NO gain normalization, NO
+// long silence padding. The Dec 2026 "short-word fix" (raw audio, x8 gain,
+// 0.5s pads, gentle trim) made Moonshine return empty on almost everything
+// and was reverted. Only addition: pad very short clips to 0.8s total with
+// silence, which cannot hurt longer clips.
 function peakOf(x){ let p=0; for(let i=0;i<x.length;i++){ const a=Math.abs(x[i]); if(a>p)p=a; } return p; }
-function normalizeGain(x){
-  const p=peakOf(x); if(p<0.02) return x;
-  const g=Math.min(8,0.85/p); if(g<=1.05) return x;
-  const y=new Float32Array(x.length);
-  for(let i=0;i<x.length;i++) y[i]=Math.max(-1,Math.min(1,x[i]*g));
-  return y;
-}
-function padSilence(x,sec){
-  const pad=Math.round(sec*16000), minLen=Math.round(1.4*16000);
-  const extra=Math.max(0,minLen-(x.length+pad*2));
-  const y=new Float32Array(x.length+pad*2+extra);
-  y.set(x,pad+Math.floor(extra/2));
-  return y;
-}
-function gentleTrim(x){
-  const p=peakOf(x), thresh=Math.min(0.012,Math.max(0.004,p*0.04)), pad=5600; // 0.35s margins
+function trimSilence(x){
+  const thresh=0.012, pad=1600; // keep 0.1s padding each side
   let a=0,b=x.length-1;
   while(a<x.length&&Math.abs(x[a])<thresh) a++;
   while(b>a&&Math.abs(x[b])<thresh) b--;
   if(a>=b) return x;
   return x.slice(Math.max(0,a-pad),Math.min(x.length,b+pad));
 }
+function padToMin(x,minSec){
+  const minLen=Math.round(minSec*16000);
+  if(x.length>=minLen) return x;
+  const y=new Float32Array(minLen), off=Math.floor((minLen-x.length)/2);
+  y.set(x,off); return y;
+}
+function clipStats(x){
+  let peak=0,sum=0,quiet=0;
+  for(let i=0;i<x.length;i++){ const a=Math.abs(x[i]); if(a>peak)peak=a; sum+=x[i]*x[i]; if(a<0.012)quiet++; }
+  return {dur:x.length/16000,peak,rms:Math.sqrt(sum/Math.max(1,x.length)),silence:quiet/Math.max(1,x.length)};
+}
 function prepareClip(x){
-  const rawPeak=peakOf(x);
-  const audio=padSilence(normalizeGain(gentleTrim(x)),0.5);
-  // Alt variant for a second Moonshine pass: untrimmed, normalized, padded.
-  const alt=padSilence(normalizeGain(x),0.5);
-  const meta=`clip ${(x.length/16000).toFixed(1)}s peak ${rawPeak.toFixed(2)}`;
-  return {audio,alt,meta};
+  const raw=clipStats(x);
+  const audio=padToMin(trimSilence(x),0.8);
+  const sent=clipStats(audio);
+  const meta=`clip raw ${raw.dur.toFixed(1)}s sent ${sent.dur.toFixed(1)}s peak ${raw.peak.toFixed(2)} rms ${raw.rms.toFixed(3)} silence ${Math.round(raw.silence*100)}%`;
+  return {audio,meta};
 }
 function encodeWav(float16k){
   const n=float16k.length, buf=new ArrayBuffer(44+n*2), v=new DataView(buf);
@@ -773,15 +768,6 @@ async function runClipEngine(engine){
       try{ text=await transcribeMoonshine(clip.float16k); }
       catch(e){ text=""; }
       let m=matchTarget(item()[0],text);
-      // Second pass on the untrimmed clip when the first heard nothing
-      // usable: trimming is the prime suspect for single short words.
-      if(m.outcome==="notcaptured"&&clip.altFloat){
-        try{
-          const t2=await transcribeMoonshine(clip.altFloat);
-          const m2=matchTarget(item()[0],t2);
-          if(m2.avg>m.avg){ text=t2; m=m2; }
-        }catch(e){}
-      }
       // Unsure (empty / not captured) + key set + auto -> Groq second opinion.
       if(engine==="auto"&&m.outcome==="notcaptured"&&(SET.groqKey||"").trim()){
         try{
