@@ -30,9 +30,12 @@
   .slow { background:#12a594; } .normal { background:#e5484d; }
   .next { background:#3e63dd; } .ghost { background:#eef2f8; color:#26324a; }
   .mic { width:118px; height:118px; border-radius:50%; border:none; background:radial-gradient(circle at 35% 30%,#ff8a8e,#e5484d); color:#fff; font-size:52px; cursor:pointer; box-shadow:0 8px 24px rgba(229,72,77,.45); margin:14px auto 6px; display:block; }
-  .mic.listening { animation:pulse 1s infinite; background:radial-gradient(circle at 35% 30%,#ffb020,#f76b15); }
-  @keyframes pulse { 0%{transform:scale(1)} 50%{transform:scale(1.09)} 100%{transform:scale(1)} }
-  .miclabel { font-weight:700; font-size:18px; }
+  .mic.opening { background:radial-gradient(circle at 35% 30%,#ffb020,#f76b15); box-shadow:0 8px 24px rgba(247,107,21,.45); }
+  .mic.live { animation:pulse .8s infinite; background:radial-gradient(circle at 35% 30%,#51cf66,#1e9e4a); box-shadow:0 0 0 10px rgba(46,204,113,.25),0 8px 28px rgba(30,158,74,.55); }
+  @keyframes pulse { 0%{transform:scale(1)} 50%{transform:scale(1.10)} 100%{transform:scale(1)} }
+  .miclabel { font-weight:700; font-size:18px; min-height:52px; }
+  .miclabel.live { color:#137333; font-size:24px; }
+  .miclabel .hint { display:block; font-size:15px; font-weight:600; color:#5a6a86; margin-top:2px; }
   .feedback { min-height:56px; font-size:19px; font-weight:700; margin:12px 0 4px; line-height:1.5; }
   .heard { direction:ltr; color:#5a6a86; font-size:16px; min-height:22px; }
   .bar { height:12px; background:#eef2f8; border-radius:99px; overflow:hidden; margin:0 0 16px; }
@@ -174,10 +177,13 @@ function touchStreak(){
 }
 
 const $ = id => document.getElementById(id);
-let topic=null, idx=0, sessionStars=0, sessionDone=[], listening=false, micBroken=false;
+let topic=null, idx=0, sessionStars=0, sessionDone=[], micBroken=false;
+// Mic state machine: idle -> opening (orange) -> live (green, on onstart) -> stopping -> idle
+let micState="idle", micGen=0, rec=null, micTimers=[], micFinal="", micInterim="", micCandidates=[], micHeardSpeech=false, micEvaluated=false, micCancel=false;
 
 function show(id){ ["home","practice","summary"].forEach(s=>$(s).classList.toggle("hidden", s!==id)); window.scrollTo(0,0); }
 function renderHome(){
+  stopMic(true);
   $("stars").textContent=P.stars; $("streak").textContent=P.streak||0; $("level").textContent=level();
   $("topics").innerHTML = TOPICS.map(t=>{
     const done = t.items.filter((_,i)=>P.done[t.id+":"+i]).length;
@@ -195,12 +201,13 @@ function clean(s){ return s.toLowerCase().replace(/[^a-z0-9' ]/g," ").replace(/\
 function words(s){ return clean(s).split(" ").filter(Boolean); }
 
 function renderItem(){
+  stopMic(true);
   const [en,he,emo]=item();
   $("emo").textContent=emo; $("hebrew").textContent=he;
   $("counter").textContent = `${topic.name} · ${idx+1}/${topic.items.length}`;
   $("barFill").style.width = (idx/topic.items.length*100)+"%";
   $("sentence").innerHTML = en.split(" ").map(w=>`<span class="w" data-w="${w.replace(/[^A-Za-z']/g,"")}">${w}</span>`).join(" ");
-  document.querySelectorAll(".sentence .w").forEach(el=>el.onclick=()=>speak(el.dataset.w,0.75));
+  document.querySelectorAll(".sentence .w").forEach(el=>el.onclick=()=>{ stopMic(true); speak(el.dataset.w,0.75); });
   $("feedback").textContent=""; $("heard").textContent="";
   $("nextBtn").classList.add("hidden"); $("selfBtn").classList.toggle("hidden", !micBroken);
   $("micLabel").textContent = micBroken ? "המיקרופון לא זמין כאן" : "לחצי ודברי באנגלית";
@@ -216,8 +223,8 @@ function speak(text,rate){
     speechSynthesis.speak(u);
   }catch(e){}
 }
-$("slowBtn").onclick=()=>speak(item()[0],0.6);
-$("normalBtn").onclick=()=>speak(item()[0],0.95);
+$("slowBtn").onclick=()=>{ stopMic(true); speak(item()[0],0.6); };
+$("normalBtn").onclick=()=>{ stopMic(true); speak(item()[0],0.95); };
 $("backBtn").onclick=renderHome;
 $("homeBtn").onclick=renderHome;
 $("skipBtn").onclick=advance;
@@ -261,8 +268,85 @@ $("copyBtn").onclick=async ()=>{
 };
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Silence before auto-close: ~1.2s after the last speech/interim result.
+// Language apps typically wait ~0.8-1.5s; for a 10-year-old saying 2-5 words,
+// 1.2s avoids cutting her off mid-sentence while still closing promptly.
+const SILENCE_MS = 1200, NO_SPEECH_MS = 6000;
+
+function micUI(state){
+  const btn=$("micBtn"), label=$("micLabel");
+  btn.classList.toggle("opening", state==="opening"||state==="stopping");
+  btn.classList.toggle("live", state==="live");
+  label.classList.toggle("live", state==="live");
+  if(state==="opening") label.innerHTML="רגע… פותחת מיקרופון 🎤<span class='hint'>חכי לירוק</span>";
+  else if(state==="live") label.innerHTML="🟢 אפשר לדבר עכשיו!<span class='hint'>לחצי שוב כשסיימת ⏹</span>";
+  else if(state==="stopping") label.innerHTML="רגע, בודקת מה שמעתי… 🎧";
+  else label.textContent = micBroken ? "אפשר לנסות את המיקרופון שוב" : "לחצי ודברי באנגלית";
+}
+function clearMicTimers(){ micTimers.forEach(clearTimeout); micTimers=[]; }
+function micTimer(fn,ms){ const t=setTimeout(fn,ms); micTimers.push(t); return t; }
+let silenceTimer=null, noSpeechTimer=null;
+function armSilence(){
+  if(silenceTimer) clearTimeout(silenceTimer);
+  silenceTimer=setTimeout(()=>finishMic("silence"), SILENCE_MS);
+  micTimers.push(silenceTimer);
+}
+function resetMic(){
+  clearMicTimers(); silenceTimer=null; noSpeechTimer=null;
+  micState="idle"; rec=null; micFinal=""; micInterim=""; micCandidates=[];
+  micHeardSpeech=false; micEvaluated=false; micCancel=false;
+  micUI("idle");
+}
+// Cancel any active/opening recording cleanly (navigation, skip, playback).
+function stopMic(cancel){
+  if(micState==="idle") return;
+  micCancel=!!cancel; micGen++;
+  const r=rec;
+  resetMic();
+  if(r){ try{ r.abort(); }catch(e){} }
+}
+// Graceful finish: stop recognition, evaluate whatever was heard on end.
+function finishMic(reason){
+  if(micState!=="live" && micState!=="opening") return;
+  if(micState==="opening"){ stopMic(true); return; }
+  micState="stopping"; micUI("stopping"); clearMicTimers();
+  if(reason==="nospeech" && !micFinal && !micInterim){
+    $("feedback").textContent="💛 לא שמעתי כלום, לחצי שוב, חכי לירוק ודברי קרוב לטלפון";
+    micEvaluated=true; // nothing to score
+  }
+  const r=rec;
+  if(r){ try{ r.stop(); }catch(e){ evaluateMic(); resetMic(); } }
+  else { evaluateMic(); resetMic(); }
+  // Safety: if onend never arrives, don't stay stuck in "stopping".
+  micTimer(()=>{ if(micState==="stopping"){ evaluateMic(); resetMic(); } }, 2500);
+}
+function evaluateMic(){
+  if(micEvaluated) return;
+  micEvaluated=true;
+  const cands=[...micCandidates, (micFinal+" "+micInterim).trim(), micFinal.trim()].filter(Boolean);
+  if(!cands.length) return;
+  const target=words(item()[0]);
+  let best=null,bestGood=-1;
+  for(const a of cands){
+    const heard=words(a);
+    const good=target.filter(w=>heard.includes(w)).length;
+    if(good>bestGood){bestGood=good;best=a;}
+  }
+  $("heard").textContent="שמעתי: “"+best+"”";
+  const heardWords=words(best);
+  document.querySelectorAll(".sentence .w").forEach(el=>{
+    const w=clean(el.dataset.w);
+    el.classList.toggle("good", heardWords.includes(w));
+    el.classList.toggle("retry", !heardWords.includes(w));
+  });
+  award(bestGood,target.length,false);
+}
+
 $("micBtn").onclick = async ()=>{
-  if(listening) return;
+  // Second tap finishes (or cancels cleanly while still opening).
+  if(micState==="live"){ finishMic("tap"); return; }
+  if(micState==="opening"){ stopMic(true); return; }
+  if(micState==="stopping") return;
   const note=$("micNote");
   if(!SR){
     micBroken=true;
@@ -271,60 +355,83 @@ $("micBtn").onclick = async ()=>{
     $("micLabel").textContent="המיקרופון לא זמין כאן";
     return;
   }
-  // Explicit microphone permission first, so Chrome shows the prompt
+  micState="opening"; micCancel=false; const gen=++micGen; micUI("opening");
+  $("feedback").textContent=""; $("heard").textContent="";
+  // Explicit microphone permission first, so Chrome shows the prompt in order.
   try{
     const stream = await navigator.mediaDevices.getUserMedia({audio:true});
     stream.getTracks().forEach(t=>t.stop());
   }catch(e){
-    micBroken=true;
+    if(gen!==micGen) return; // superseded/cancelled while opening
+    micBroken=true; resetMic();
     note.innerHTML="🎤 המיקרופון חסום לדף הזה. לחצי על סמל המנעול ליד הכתובת למעלה ← הרשאות ← מיקרופון ← אפשר, ואז לחצי שוב על המיקרופון. בינתיים אפשר לבדוק את עצמך למטה 💛";
     note.classList.remove("hidden"); $("selfBtn").classList.remove("hidden");
     $("micLabel").textContent="אפשר לנסות את המיקרופון שוב";
     return;
   }
+  if(gen!==micGen || micState!=="opening") return; // cancelled while opening
   note.classList.add("hidden");
-  const rec=new SR();
-  rec.lang="en-US"; rec.interimResults=false; rec.maxAlternatives=3;
-  listening=true;
-  $("micBtn").classList.add("listening");
-  $("micLabel").textContent="מקשיבה… דברי עכשיו 🎧";
-  $("feedback").textContent=""; $("heard").textContent="";
-  rec.onresult=ev=>{
-    const alts=[...ev.results[0]].map(r=>r.transcript);
-    const target=words(item()[0]);
-    let best=null,bestGood=-1;
-    for(const a of alts){
-      const heard=words(a);
-      const good=target.filter(w=>heard.includes(w)).length;
-      if(good>bestGood){bestGood=good;best=a;}
-    }
-    $("heard").textContent="שמעתי: “"+best+"”";
-    const heardWords=words(best);
-    document.querySelectorAll(".sentence .w").forEach(el=>{
-      const w=clean(el.dataset.w);
-      el.classList.toggle("good", heardWords.includes(w));
-      el.classList.toggle("retry", !heardWords.includes(w));
-    });
-    award(bestGood,target.length,false);
+  speechSynthesis.cancel();
+  const r=new SR(); rec=r;
+  r.lang="en-US"; r.interimResults=true; r.continuous=true; r.maxAlternatives=3;
+  micFinal=""; micInterim=""; micCandidates=[]; micHeardSpeech=false; micEvaluated=false;
+  r.onstart=()=>{
+    if(rec!==r || micCancel) return;
+    micState="live"; micUI("live");
+    if(navigator.vibrate) navigator.vibrate(60);
+    // No speech at all within ~6s of opening -> close with a gentle message.
+    noSpeechTimer=micTimer(()=>{ if(!micHeardSpeech) finishMic("nospeech"); }, NO_SPEECH_MS);
+    // Absolute cap scaled to sentence length (8s + 2s/word, max 20s).
+    const cap=Math.min(20000, 8000 + words(item()[0]).length*2000);
+    micTimer(()=>finishMic("cap"), cap);
   };
-  rec.onerror=ev=>{
+  r.onspeechstart=()=>{
+    if(rec!==r) return;
+    micHeardSpeech=true;
+    if(noSpeechTimer) clearTimeout(noSpeechTimer);
+    armSilence();
+  };
+  r.onresult=ev=>{
+    if(rec!==r) return;
+    micHeardSpeech=true;
+    if(noSpeechTimer) clearTimeout(noSpeechTimer);
+    let interim="";
+    for(let i=ev.resultIndex;i<ev.results.length;i++){
+      const res=ev.results[i];
+      if(res.isFinal){
+        for(const alt of res) micCandidates.push((micFinal+" "+alt.transcript).trim());
+        micFinal += " " + res[0].transcript;
+      } else interim += res[0].transcript;
+    }
+    micInterim=interim;
+    const shown=(micFinal+" "+micInterim).trim();
+    if(shown) $("heard").textContent="שמעתי: “"+shown+"”";
+    if(micState==="live") armSilence();
+  };
+  r.onerror=ev=>{
+    if(rec!==r || micCancel) return;
     if(ev.error==="not-allowed"||ev.error==="service-not-allowed"){
-      micBroken=true;
+      micBroken=true; micEvaluated=true;
       note.innerHTML="🎤 המיקרופון חסום לדף הזה. לחצי על סמל המנעול ליד הכתובת למעלה ← הרשאות ← מיקרופון ← אפשר, ואז נסי שוב 💛";
       note.classList.remove("hidden"); $("selfBtn").classList.remove("hidden");
     }else if(ev.error==="no-speech"){
-      $("feedback").textContent="💛 לא שמעתי כלום, לחצי שוב ודברי קרוב לטלפון";
-    }else{
-      $("feedback").textContent="💛 משהו לא עבד, נסי שוב";
+      if(!micFinal && !micInterim){
+        micEvaluated=true;
+        $("feedback").textContent="💛 לא שמעתי כלום, לחצי שוב, חכי לירוק ודברי קרוב לטלפון";
+      }
+    }else if(ev.error!=="aborted"){
+      if(!micFinal && !micInterim) $("feedback").textContent="💛 משהו לא עבד, נסי שוב";
     }
   };
-  rec.onend=()=>{
-    listening=false;
-    $("micBtn").classList.remove("listening");
-    if(!micBroken) $("micLabel").textContent="לחצי ודברי באנגלית";
+  r.onend=()=>{
+    if(rec!==r) return; // superseded/cancelled already handled
+    if(!micCancel) evaluateMic();
+    resetMic();
   };
-  try{ rec.start(); }catch(e){ listening=false; $("micBtn").classList.remove("listening"); }
+  try{ r.start(); }
+  catch(e){ resetMic(); $("feedback").textContent="💛 משהו לא עבד, נסי שוב"; }
 };
+
 
 if("speechSynthesis" in window) speechSynthesis.getVoices();
 renderHome();
