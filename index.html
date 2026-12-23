@@ -45,6 +45,17 @@
   .hidden { display:none !important; }
   ul.summary { text-align:right; font-size:18px; line-height:1.9; padding-inline-start:22px; }
   .note { background:#fff8e1; border-radius:16px; padding:14px 16px; font-size:16px; line-height:1.6; margin-top:14px; }
+  .panel { background:#fff; border-radius:20px; padding:16px; box-shadow:0 3px 12px rgba(38,50,74,.10); margin-top:16px; text-align:right; }
+  .panel h2 { font-size:19px; margin:0 0 8px; }
+  .panel p { margin:6px 0; color:#5a6a86; line-height:1.55; font-size:15px; }
+  .panel label { display:block; font-weight:700; margin:12px 0 5px; font-size:15px; }
+  .panel select, .panel input[type=password] { width:100%; padding:11px; border:2px solid #dbe4f0; border-radius:12px; font-size:16px; font-family:inherit; background:#fff; }
+  .panel .check { display:flex; gap:8px; align-items:center; font-weight:700; margin-top:12px; }
+  .panel .check input { width:22px; height:22px; }
+  .dlbar { height:14px; background:#eef2f8; border-radius:99px; overflow:hidden; margin:10px 0 6px; }
+  .dlbar > div { height:100%; width:0; background:linear-gradient(90deg,#f76b15,#12a594); transition:width .3s; }
+  .engineTag { color:#8a97ad; font-size:14px; min-height:20px; }
+  .testlog { direction:ltr; text-align:left; font-size:14px; line-height:1.7; max-height:220px; overflow:auto; background:#f6f9fd; border-radius:12px; padding:10px 12px; margin-top:10px; white-space:pre-wrap; }
 </style>
 </head>
 <body>
@@ -59,6 +70,32 @@
       <div class="stat">🏆 רמה <span id="level">1</span></div>
     </div>
     <div class="topics" id="topics"></div>
+
+    <div class="panel" id="enginePanel">
+      <h2>🎧 מנוע הדיבור החדש</h2>
+      <p>מנוע Moonshine רץ על הטלפון עצמו: בלי חשבון, בלי מפתח, והקול של אליה לא יוצא מהמכשיר. בפעם הראשונה צריך הורדה חד־פעמית של כ־65MB, עדיף על Wi-Fi. אחר כך הוא נשמר בדפדפן.</p>
+      <div class="dlbar"><div id="dlFill"></div></div>
+      <p id="dlStatus">המנוע החדש עוד לא הורד.</p>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn slow" id="dlBtn">⬇️ הורדת המנוע החדש</button>
+      </div>
+      <label for="engineSel">איזה מנוע ישמע את אליה?</label>
+      <select id="engineSel">
+        <option value="auto">אוטומטי: Moonshine, ואם צריך Groq, ואז גוגל</option>
+        <option value="moonshine">Moonshine בלבד (על המכשיר)</option>
+        <option value="google">גוגל בלבד (המנוע הישן)</option>
+        <option value="groq">Groq בלבד (צריך מפתח)</option>
+      </select>
+      <label for="groqKey">מפתח Groq (לא חובה, נשמר רק בטלפון הזה)</label>
+      <input type="password" id="groqKey" placeholder="gsk_..." autocomplete="off" dir="ltr">
+      <p>בלי מפתח הכול עובד עם Moonshine. המפתח רק מוסיף גיבוי בענן כש־Moonshine לא בטוח.</p>
+      <label class="check"><input type="checkbox" id="testMode"> 🧪 מצב בדיקה לאבא (רישום כל ניסיון והשוואת מנועים)</label>
+      <div class="testlog hidden" id="testLog"></div>
+      <div class="row hidden" id="testRow" style="justify-content:flex-start">
+        <button class="btn ghost" id="copyLogBtn">📋 העתקת רישום הבדיקה</button>
+        <button class="btn ghost" id="clearLogBtn">ניקוי רישום</button>
+      </div>
+    </div>
     <p class="sub" style="margin-top:18px">ההתקדמות נשמרת בטלפון הזה 💛</p>
   </section>
 
@@ -81,6 +118,7 @@
       <div class="miclabel" id="micLabel">לחצי ודברי באנגלית</div>
       <div class="feedback" id="feedback"></div>
       <div class="heard" id="heard"></div>
+      <div class="engineTag" id="engineTag"></div>
       <div class="row">
         <button class="btn ghost hidden" id="selfBtn">😊 אמרתי נכון</button>
         <button class="btn next hidden" id="nextBtn">הבא ←</button>
@@ -208,7 +246,7 @@ function renderItem(){
   $("barFill").style.width = (idx/topic.items.length*100)+"%";
   $("sentence").innerHTML = en.split(" ").map(w=>`<span class="w" data-w="${w.replace(/[^A-Za-z']/g,"")}">${w}</span>`).join(" ");
   document.querySelectorAll(".sentence .w").forEach(el=>el.onclick=()=>{ stopMic(true); speak(el.dataset.w,0.75); });
-  $("feedback").textContent=""; $("heard").textContent="";
+  $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
   $("nextBtn").classList.add("hidden"); $("selfBtn").classList.toggle("hidden", !micBroken);
   $("micLabel").textContent = micBroken ? "המיקרופון לא זמין כאן" : "לחצי ודברי באנגלית";
   speak(en,0.72);
@@ -236,15 +274,16 @@ function advance(){
   if(idx>=topic.items.length) return summary();
   renderItem();
 }
-function award(good,total,self){
+function award(good,total,self,outcome){
   const key=topic.id+":"+idx;
   const first=!P.done[key];
-  const earned = good===total ? 2 : (good>0 ? 1 : 0);
+  const earned = outcome==="correct"||good===total ? 2 : (outcome==="close"||good>0 ? 1 : 0);
   if(first && earned>0){ P.done[key]=true; P.stars+=earned; sessionStars+=earned; save(); }
   if(earned>0 && !sessionDone.includes(item()[0])) sessionDone.push(item()[0]);
   const fb=$("feedback");
-  if(good===total) fb.textContent = ["🌟 מושלם, אליה!","🎉 כל הכבוד!","💛 אמרת את זה מצוין!"][Math.floor(Math.random()*3)] + (first&&earned?` +${earned} כוכבים`:"");
-  else if(good>0) fb.textContent="👏 קרוב מאוד! המילים הצהובות, נסי אותן שוב לאט";
+  if(outcome==="correct"||good===total) fb.textContent = ["🌟 מושלם, אליה!","🎉 כל הכבוד!","💛 אמרת את זה מצוין!"][Math.floor(Math.random()*3)] + (first&&earned?` +${earned} כוכבים`:"");
+  else if(outcome==="close"||good>0) fb.textContent="👏 קרוב מאוד! שמעי שוב לאט ונסי עוד פעם, את כמעט שם";
+  else if(outcome==="notcaptured") fb.textContent="💛 לא הצלחתי לשמוע הפעם, לחצי שוב, חכי לירוק ודברי קרוב לטלפון";
   else fb.textContent="💛 לא נורא, שמעי שוב לאט ונסי עוד פעם";
   $("nextBtn").classList.remove("hidden");
   $("nextBtn").textContent = idx===topic.items.length-1 ? "לסיכום 🎉" : "הבא ←";
@@ -266,6 +305,102 @@ $("copyBtn").onclick=async ()=>{
   try{ await navigator.clipboard.writeText(text); $("copyMsg").textContent="הועתק! אפשר להדביק בוואטסאפ לאבא 💛"; }
   catch(e){ $("copyMsg").textContent=text; }
 };
+
+// ---------- Settings (separate from progress; progress key unchanged) ----------
+const SET_KEY="eliya-english-settings-v1";
+let SET={engine:"auto",groqKey:"",testMode:false,testLog:[]};
+try{ const s=JSON.parse(localStorage.getItem(SET_KEY)); if(s&&typeof s==="object") SET=Object.assign(SET,s); }catch(e){}
+function saveSet(){ try{ localStorage.setItem(SET_KEY,JSON.stringify(SET)); }catch(e){} }
+function renderTestLog(){
+  const on=!!SET.testMode;
+  $("testLog").classList.toggle("hidden",!on);
+  $("testRow").classList.toggle("hidden",!on);
+  if(on) $("testLog").textContent = (SET.testLog&&SET.testLog.length)
+    ? SET.testLog.map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}`).join("\n")
+    : "No attempts yet. Practice, then compare engines here.";
+}
+function logTest(engine,target,heard,outcome){
+  if(!SET.testMode) return;
+  SET.testLog=SET.testLog||[];
+  SET.testLog.push({engine,target,heard,outcome,at:new Date().toISOString()});
+  if(SET.testLog.length>80) SET.testLog=SET.testLog.slice(-80);
+  saveSet(); renderTestLog();
+}
+function initSettingsUI(){
+  $("engineSel").value=SET.engine||"auto";
+  $("groqKey").value=SET.groqKey||"";
+  $("testMode").checked=!!SET.testMode;
+  $("engineSel").onchange=e=>{ SET.engine=e.target.value; saveSet(); };
+  $("groqKey").onchange=e=>{ SET.groqKey=e.target.value.trim(); saveSet(); };
+  $("testMode").onchange=e=>{ SET.testMode=e.target.checked; saveSet(); renderTestLog(); };
+  $("clearLogBtn").onclick=()=>{ SET.testLog=[]; saveSet(); renderTestLog(); };
+  $("copyLogBtn").onclick=async()=>{
+    const text=(SET.testLog||[]).map(e=>`${e.engine} | target: ${e.target} | heard: ${e.heard||"(nothing)"} | ${e.outcome}`).join("\n");
+    try{ await navigator.clipboard.writeText(text); $("dlStatus").textContent="רישום הבדיקה הועתק 📋"; }catch(e){}
+  };
+  renderTestLog();
+}
+
+// ---------- Forgiving target matching ----------
+// A single word from a 10-year-old is the hardest case for every engine, so
+// near-misses count as "very close", never as a harsh failure.
+const CONFUSIONS={to:["too","two"],too:["to","two"],two:["to","too"],i:["eye","hi"],hi:["high"],see:["sea"],sea:["see"],sun:["son"],one:["won"],for:["four"],four:["for"],red:["read"],read:["red"],cat:["cats"],dog:["dogs"],apple:["apples"],mom:["mum","mama"],dad:["dada"],happy:["happie"],book:["books"],pen:["pan"],ten:["tin"],three:["tree"],five:["fine"],blue:["blew"],pink:["pick"],kind:["kined"],brave:["grave"],water:["watter"],milk:["mylk"],bread:["bred"],cake:["kake"],sweet:["suite"],hungry:["hungrie"],tired:["tire"],sad:["said"],good:["gud"],morning:["mornin"],night:["knight"],school:["skool"],teacher:["teacha"],family:["famly"],brother:["brotha"],sister:["sista"],love:["luv"],like:["lyke"],want:["wont"],drink:["drin"],eat:["ate"],play:["pley"],read2:["red"]};
+const NUMBER_WORDS={"1":"one","2":"two","3":"three","4":"four","5":"five","6":"six","7":"seven","8":"eight","9":"nine","10":"ten"};
+function normWord(w){
+  w=clean(w).replace(/'/g,"");
+  if(NUMBER_WORDS[w]) w=NUMBER_WORDS[w];
+  const contr={im:"i am",youre:"you are",dont:"do not",cant:"cannot",its:"it is"};
+  return contr[w]||w;
+}
+function normWords(s){ return words(s).flatMap(w=>normWord(w).split(" ")).filter(Boolean); }
+function editDist(a,b){
+  const m=a.length,n=b.length; if(!m) return n; if(!n) return m;
+  let prev=Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){ const cur=[i];
+    for(let j=1;j<=n;j++) cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+    prev=cur; }
+  return prev[n];
+}
+function phonKey(w){
+  return w.replace(/ph/g,"f").replace(/ck/g,"k").replace(/c(?=[aou])/g,"k")
+    .replace(/[^a-z]/g,"").replace(/(.)\1+/g,"$1").replace(/[aeiou]/g,"");
+}
+function wordScore(target,heard){
+  if(target===heard) return 1;
+  if((CONFUSIONS[target]||[]).includes(heard)) return 0.95;
+  if(target+"s"===heard||heard+"s"===target) return 0.95;
+  const sim=1-editDist(target,heard)/Math.max(target.length,heard.length);
+  if(phonKey(target)&&phonKey(target)===phonKey(heard)) return Math.max(sim,0.85);
+  return sim;
+}
+// Returns {outcome: correct|close|notcaptured, good, total, perWord:[scores]}
+function matchTarget(targetText,heardText){
+  const target=normWords(targetText), heard=normWords(heardText||"");
+  if(!heard.length) return {outcome:"notcaptured",good:0,total:target.length,perWord:target.map(()=>0),avg:0};
+  const perWord=target.map(t=>Math.max(...heard.map(h=>wordScore(t,h))));
+  const avg=perWord.reduce((a,b)=>a+b,0)/Math.max(1,perWord.length);
+  const good=perWord.filter(s=>s>=0.8).length;
+  let outcome;
+  if(perWord.every(s=>s>=0.85)) outcome="correct";
+  else if(avg>=0.55||good>0) outcome="close";
+  else outcome="notcaptured";
+  return {outcome,good,total:target.length,perWord,avg};
+}
+function showResult(engineLabel,heardText){
+  const target=item()[0];
+  const m=matchTarget(target,heardText);
+  $("heard").textContent = heardText ? "שמעתי: “"+heardText+"”" : "";
+  $("engineTag").textContent = engineLabel ? "מנוע: "+engineLabel : "";
+  const spans=document.querySelectorAll(".sentence .w");
+  spans.forEach((el,i)=>{
+    const s=m.perWord[i]||0;
+    el.classList.toggle("good",s>=0.8);
+    el.classList.toggle("retry",s<0.8);
+  });
+  logTest(engineLabel,target,heardText,m.outcome);
+  award(m.good,m.total,false,m.outcome);
+  return m;
+}
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // Silence before auto-close: ~1.2s after the last speech/interim result.
@@ -302,12 +437,14 @@ function stopMic(cancel){
   if(micState==="idle") return;
   micCancel=!!cancel; micGen++;
   const r=rec;
+  if(clipRec){ cancelClip(); }
   resetMic();
   if(r){ try{ r.abort(); }catch(e){} }
 }
 // Graceful finish: stop recognition, evaluate whatever was heard on end.
 function finishMic(reason){
   if(micState!=="live" && micState!=="opening") return;
+  if(clipRec){ stopClip(reason); return; }
   if(micState==="opening"){ stopMic(true); return; }
   micState="stopping"; micUI("stopping"); clearMicTimers();
   if(reason==="nospeech" && !micFinal && !micInterim){
@@ -324,25 +461,290 @@ function evaluateMic(){
   if(micEvaluated) return;
   micEvaluated=true;
   const cands=[...micCandidates, (micFinal+" "+micInterim).trim(), micFinal.trim()].filter(Boolean);
-  if(!cands.length) return;
-  const target=words(item()[0]);
-  let best=null,bestGood=-1;
+  if(!cands.length){ showResult("Google",""); return; }
+  let best=cands[0],bestAvg=-1;
   for(const a of cands){
-    const heard=words(a);
-    const good=target.filter(w=>heard.includes(w)).length;
-    if(good>bestGood){bestGood=good;best=a;}
+    const m=matchTarget(item()[0],a);
+    if(m.avg>bestAvg){bestAvg=m.avg;best=a;}
   }
-  $("heard").textContent="שמעתי: “"+best+"”";
-  const heardWords=words(best);
-  document.querySelectorAll(".sentence .w").forEach(el=>{
-    const w=clean(el.dataset.w);
-    el.classList.toggle("good", heardWords.includes(w));
-    el.classList.toggle("retry", !heardWords.includes(w));
-  });
-  award(bestGood,target.length,false);
+  showResult("Google",best);
 }
 
-$("micBtn").onclick = async ()=>{
+// ---------- Moonshine on-device engine (Transformers.js in a Web Worker) ----------
+// Pinned 3.8.1: 4.2.0 reportedly breaks the int8/q8 ASR path. WASM q8 keeps
+// the one-time download ~65MB for Base (~28MB Tiny fallback); WebGPU would
+// multiply download size, so WASM is deliberate on a child's phone.
+const MOONSHINE_MODELS=[
+  {id:"onnx-community/moonshine-base-ONNX",label:"Moonshine Base",mb:65},
+  {id:"onnx-community/moonshine-tiny-ONNX",label:"Moonshine Tiny",mb:28}
+];
+let moonWorker=null, moonReady=null, moonModelLabel="", moonSeq=0;
+const moonPending=new Map();
+function moonshineWorker(){
+  if(moonWorker) return moonWorker;
+  const code=`
+    import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
+    env.allowLocalModels=false;
+    env.useBrowserCache=true;
+    let transcriber=null, loadedModel="";
+    self.onmessage=async e=>{
+      const d=e.data;
+      try{
+        if(d.type==="load"){
+          if(transcriber && loadedModel===d.model){ self.postMessage({type:"ready",model:d.model}); return; }
+          transcriber=await pipeline("automatic-speech-recognition",d.model,{
+            device:"wasm", dtype:"q8",
+            progress_callback:p=>self.postMessage({type:"progress",status:p.status,file:p.file||"",progress:p.progress||0,loaded:p.loaded||0,total:p.total||0})
+          });
+          loadedModel=d.model;
+          self.postMessage({type:"ready",model:d.model});
+        }else if(d.type==="transcribe"){
+          if(!transcriber) throw new Error("model not loaded");
+          const out=await transcriber(d.audio);
+          self.postMessage({type:"result",id:d.id,text:(out&&out.text)||""});
+        }
+      }catch(err){
+        self.postMessage({type:"error",id:d.id||0,message:String(err&&err.message||err)});
+      }
+    };`;
+  moonWorker=new Worker(URL.createObjectURL(new Blob([code],{type:"text/javascript"})),{type:"module"});
+  moonWorker.onmessage=e=>{
+    const d=e.data;
+    if(d.type==="progress"){
+      const pct=d.total?Math.min(100,Math.round(d.loaded/d.total*100)):(d.progress?Math.round(d.progress):0);
+      if(pct>0){ $("dlFill").style.width=pct+"%"; $("dlStatus").textContent=`מורידה את מנוע הדיבור… ${pct}% (פעם אחת בלבד, עדיף Wi-Fi)`; }
+    }else if(d.type==="ready"){
+      $("dlFill").style.width="100%";
+      $("dlStatus").textContent="✅ מנוע Moonshine מוכן על המכשיר, בלי מפתח ובלי חשבון.";
+      $("dlBtn").textContent="✅ המנוע מוכן";
+      if(moonPending.has("load")){ moonPending.get("load").resolve(d.model); moonPending.delete("load"); }
+    }else if(d.type==="result"){
+      const p=moonPending.get(d.id); if(p){ moonPending.delete(d.id); p.resolve(d.text); }
+    }else if(d.type==="error"){
+      const key=d.id||"load"; const p=moonPending.get(key);
+      if(p){ moonPending.delete(key); p.reject(new Error(d.message)); }
+    }
+  };
+  moonWorker.onerror=()=>{
+    for(const [k,p] of moonPending){ p.reject(new Error("worker error")); moonPending.delete(k); }
+  };
+  return moonWorker;
+}
+function loadMoonshineModel(model){
+  return new Promise((resolve,reject)=>{
+    moonPending.set("load",{resolve,reject});
+    moonshineWorker().postMessage({type:"load",model:model.id});
+  });
+}
+// Base first, Tiny fallback. Resolves label, rejects if both fail.
+function ensureMoonshine(){
+  if(moonReady) return moonReady;
+  moonReady=(async()=>{
+    let lastErr=null;
+    for(const model of MOONSHINE_MODELS){
+      try{
+        $("dlStatus").textContent=`מורידה את ${model.label} (כ־${model.mb}MB, פעם אחת, עדיף Wi-Fi)…`;
+        await loadMoonshineModel(model);
+        moonModelLabel=model.label;
+        return model.label;
+      }catch(e){ lastErr=e; }
+    }
+    moonReady=null;
+    $("dlStatus").textContent="הורדת המנוע החדש לא הצליחה. בדקי חיבור אינטרנט ונסי שוב, או המשיכי עם מנוע גוגל.";
+    throw lastErr||new Error("moonshine load failed");
+  })();
+  return moonReady;
+}
+async function transcribeMoonshine(float16k){
+  await ensureMoonshine();
+  const id=++moonSeq;
+  const copy=new Float32Array(float16k);
+  return new Promise((resolve,reject)=>{
+    moonPending.set(id,{resolve,reject});
+    moonshineWorker().postMessage({type:"transcribe",id,audio:copy},[copy.buffer]);
+    setTimeout(()=>{ if(moonPending.has(id)){ moonPending.delete(id); reject(new Error("timeout")); } },60000);
+  });
+}
+
+// ---------- Raw clip recording (same clip reusable across engines) ----------
+let clipRec=null;
+function cancelClip(){
+  if(!clipRec) return;
+  const c=clipRec; clipRec=null;
+  clearInterval(c.poll);
+  try{ c.mr.onstop=null; if(c.mr.state!=="inactive") c.mr.stop(); }catch(e){}
+  c.stream.getTracks().forEach(t=>t.stop());
+  try{ c.actx.close(); }catch(e){}
+  if(c.reject) c.reject(new Error("cancelled"));
+}
+// Records with the familiar cues: orange opening, green pulsing + vibration
+// when truly live, second tap finishes, ~1.2s trailing silence auto-closes,
+// 6s no-speech closes gently. Resolves {float16k, wavBlob} or null (no speech).
+async function recordClip(){
+  micState="opening"; micCancel=false; const gen=++micGen; micUI("opening");
+  $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
+  let stream;
+  try{ stream=await navigator.mediaDevices.getUserMedia({audio:true}); }
+  catch(e){
+    if(gen!==micGen) throw new Error("cancelled");
+    micBroken=true; resetMic();
+    const note=$("micNote");
+    note.innerHTML="🎤 המיקרופון חסום לדף הזה. לחצי על סמל המנעול ליד הכתובת למעלה ← הרשאות ← מיקרופון ← אפשר, ואז לחצי שוב על המיקרופון. בינתיים אפשר לבדוק את עצמך למטה 💛";
+    note.classList.remove("hidden"); $("selfBtn").classList.remove("hidden");
+    throw new Error("mic-blocked");
+  }
+  if(gen!==micGen||micState!=="opening"){ stream.getTracks().forEach(t=>t.stop()); throw new Error("cancelled"); }
+  $("micNote").classList.add("hidden");
+  speechSynthesis.cancel();
+  const actx=new (window.AudioContext||window.webkitAudioContext)();
+  const src=actx.createMediaStreamSource(stream);
+  const analyser=actx.createAnalyser(); analyser.fftSize=1024; src.connect(analyser);
+  const chunks=[]; const mr=new MediaRecorder(stream);
+  mr.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
+  const done=new Promise((resolve,reject)=>{ clipRec={stream,actx,mr,chunks,resolve,reject,poll:null,heard:false,lastVoice:0,startedAt:Date.now()}; });
+  mr.start(100);
+  micState="live"; micUI("live");
+  if(navigator.vibrate) navigator.vibrate(60);
+  const buf=new Uint8Array(analyser.fftSize);
+  const cap=Math.min(20000,8000+words(item()[0]).length*2000);
+  clipRec.poll=setInterval(()=>{
+    if(!clipRec) return;
+    analyser.getByteTimeDomainData(buf);
+    let sum=0; for(let i=0;i<buf.length;i++){ const v=(buf[i]-128)/128; sum+=v*v; }
+    const rms=Math.sqrt(sum/buf.length);
+    const now=Date.now();
+    if(rms>0.045){ clipRec.heard=true; clipRec.lastVoice=now; }
+    if(!clipRec.heard && now-clipRec.startedAt>NO_SPEECH_MS) stopClip("nospeech");
+    else if(clipRec.heard && now-clipRec.lastVoice>SILENCE_MS) stopClip("silence");
+    else if(now-clipRec.startedAt>cap) stopClip("cap");
+  },90);
+  return done;
+}
+function stopClip(reason){
+  if(!clipRec||micState!=="live") return;
+  const c=clipRec;
+  micState="stopping"; micUI("stopping"); clearInterval(c.poll);
+  c.mr.onstop=async()=>{
+    clipRec=null;
+    c.stream.getTracks().forEach(t=>t.stop());
+    try{
+      if(reason==="nospeech"||!c.heard){ try{c.actx.close();}catch(e){} c.resolve(null); return; }
+      const blob=new Blob(c.chunks,{type:c.mr.mimeType||"audio/webm"});
+      const raw=await blob.arrayBuffer();
+      const decoded=await c.actx.decodeAudioData(raw);
+      try{c.actx.close();}catch(e){}
+      const float16k=await to16kMono(decoded);
+      c.resolve({float16k:trimSilence(float16k),wavBlob:encodeWav(trimSilence(float16k))});
+    }catch(e){ c.reject(e); }
+  };
+  try{ c.mr.stop(); }catch(e){ clipRec=null; c.reject(e); }
+}
+async function to16kMono(decoded){
+  const len=Math.ceil(decoded.duration*16000);
+  const off=new OfflineAudioContext(1,len,16000);
+  const src=off.createBufferSource(); src.buffer=decoded; src.connect(off.destination); src.start();
+  const rendered=await off.startRendering();
+  return rendered.getChannelData(0);
+}
+function trimSilence(x){
+  const thresh=0.012, pad=1600; // keep 0.1s padding each side
+  let a=0,b=x.length-1;
+  while(a<x.length&&Math.abs(x[a])<thresh) a++;
+  while(b>a&&Math.abs(x[b])<thresh) b--;
+  if(a>=b) return x;
+  return x.slice(Math.max(0,a-pad),Math.min(x.length,b+pad));
+}
+function encodeWav(float16k){
+  const n=float16k.length, buf=new ArrayBuffer(44+n*2), v=new DataView(buf);
+  const wstr=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)); };
+  wstr(0,"RIFF"); v.setUint32(4,36+n*2,true); wstr(8,"WAVEfmt ");
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,16000,true); v.setUint32(28,32000,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  wstr(36,"data"); v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){ const s=Math.max(-1,Math.min(1,float16k[i])); v.setInt16(44+i*2,s*32767,true); }
+  return new Blob([buf],{type:"audio/wav"});
+}
+
+// ---------- Optional Groq fallback (key only on this device) ----------
+async function transcribeGroq(wavBlob){
+  const key=(SET.groqKey||"").trim();
+  if(!key) throw new Error("no-key");
+  // Bias to the topic's general vocabulary, never the target phrase itself,
+  // so the prompt cannot manufacture a false confirmation.
+  const targetWords=new Set(normWords(item()[0]));
+  const vocab=[...new Set(topic.items.flatMap(it=>normWords(it[0])))].filter(w=>!targetWords.has(w)).slice(0,40).join(", ");
+  const fd=new FormData();
+  fd.append("file",wavBlob,"clip.wav");
+  fd.append("model","whisper-large-v3");
+  fd.append("language","en");
+  fd.append("temperature","0");
+  fd.append("prompt","A young child speaking simple English. Words like: "+vocab);
+  const res=await fetch("https://api.groq.com/openai/v1/audio/transcriptions",{
+    method:"POST",headers:{Authorization:"Bearer "+key},body:fd
+  });
+  if(!res.ok) throw new Error("groq-"+res.status);
+  const j=await res.json();
+  return (j&&j.text)||"";
+}
+
+// ---------- Engine dispatch ----------
+async function runClipEngine(engine){
+  // Moonshine load happens before recording so Eliya never speaks into a
+  // not-yet-ready engine; download progress shows on the home panel + label.
+  if(engine==="auto"||engine==="moonshine"){
+    micState="opening"; micUI("opening"); const loadGen=++micGen;
+    $("micLabel").innerHTML="רגע… מכינה את מנוע הדיבור 🎧<span class='hint'>בפעם הראשונה זה לוקח קצת זמן</span>";
+    try{ await ensureMoonshine(); if(loadGen!==micGen) return; }
+    catch(e){
+      resetMic();
+      if(engine==="moonshine"){
+        $("feedback").textContent="💛 המנוע החדש לא נטען. בדקי אינטרנט ונסי שוב, או בחרי מנוע גוגל בהגדרות למטה";
+        return;
+      }
+      $("feedback").textContent="המנוע החדש לא נטען, עוברת למנוע גוגל הפעם 🎤";
+      return startGoogle();
+    }
+    resetMic();
+  }
+  let clip;
+  try{ clip=await recordClip(); }
+  catch(e){ if(e.message!=="cancelled"&&e.message!=="mic-blocked") $("feedback").textContent="💛 משהו לא עבד, נסי שוב"; resetMic(); return; }
+  resetMic();
+  if(!clip){ showResult(engine==="groq"?"Groq":moonModelLabel||"Moonshine",""); return; }
+  $("micLabel").textContent="רגע, בודקת מה שמעתי… 🎧";
+  try{
+    if(engine==="groq"){
+      const text=await transcribeGroq(clip.wavBlob);
+      showResult("Groq",text);
+    }else{
+      let text="",label=moonModelLabel||"Moonshine";
+      try{ text=await transcribeMoonshine(clip.float16k); }
+      catch(e){ text=""; }
+      const m=matchTarget(item()[0],text);
+      // Unsure (empty / not captured) + key set + auto -> Groq second opinion.
+      if(engine==="auto"&&m.outcome==="notcaptured"&&(SET.groqKey||"").trim()){
+        try{
+          const g=await transcribeGroq(clip.wavBlob);
+          if(matchTarget(item()[0],g).avg>m.avg){ text=g; label="Groq"; }
+        }catch(e){ /* honest fallback: keep Moonshine result */ }
+      }
+      if(!text&&engine==="auto"&&!(SET.groqKey||"").trim()){
+        // Moonshine heard nothing usable: honest note, Google next tap.
+        showResult(label,"");
+        $("engineTag").textContent="מנוע: "+label+" · אם זה חוזר, אפשר לנסות מנוע גוגל בהגדרות למטה";
+        return;
+      }
+      showResult(label,text);
+    }
+  }catch(e){
+    if(engine==="groq") $("feedback").textContent="💛 Groq לא ענה (אולי מפתח או חיבור). Moonshine עובד בלי מפתח, בחרי אותו בהגדרות למטה";
+    else $("feedback").textContent="💛 משהו לא עבד, נסי שוב";
+  }finally{
+    micUI("idle");
+  }
+}
+
+async function startGoogle(){
   // Second tap finishes (or cancels cleanly while still opening).
   if(micState==="live"){ finishMic("tap"); return; }
   if(micState==="opening"){ stopMic(true); return; }
@@ -433,6 +835,21 @@ $("micBtn").onclick = async ()=>{
 };
 
 
+$("micBtn").onclick = ()=>{
+  if(micState==="live"){ finishMic("tap"); return; }
+  if(micState==="opening"){ stopMic(true); return; }
+  if(micState==="stopping") return;
+  const engine=SET.engine||"auto";
+  if(engine==="google") startGoogle();
+  else runClipEngine(engine);
+};
+$("dlBtn").onclick = async ()=>{
+  $("dlBtn").disabled=true;
+  try{ await ensureMoonshine(); }
+  catch(e){ /* status already shown */ }
+  $("dlBtn").disabled=false;
+};
+initSettingsUI();
 if("speechSynthesis" in window) speechSynthesis.getVoices();
 renderHome();
 </script>
