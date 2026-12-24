@@ -75,7 +75,7 @@
       <h2>🎧 מנוע הדיבור החדש</h2>
       <p>מנוע Moonshine רץ על הטלפון עצמו: בלי חשבון, בלי מפתח, והקול של אליה לא יוצא מהמכשיר. בפעם הראשונה צריך הורדה חד־פעמית של כ־65MB, עדיף על Wi-Fi. אחר כך הוא נשמר בדפדפן.</p>
       <div class="dlbar"><div id="dlFill"></div></div>
-      <p id="dlStatus">המנוע החדש עוד לא הורד.</p>
+      <p id="dlStatus">בודק אם המנוע כבר על הטלפון…</p>
       <div class="row" style="justify-content:flex-start">
         <button class="btn slow" id="dlBtn">⬇️ הורדת המנוע החדש</button>
       </div>
@@ -539,6 +539,55 @@ const MOONSHINE_MODELS=[
 ];
 let moonWorker=null, moonReady=null, moonModelLabel="", moonSeq=0;
 const moonPending=new Map();
+// Persisted "engine is on this phone" flag. Bug fixed 2026-12-24: status was
+// hardcoded "not downloaded" in HTML and only changed in-session, so every
+// new entry claimed the engine was missing even though Transformers.js had
+// cached the model and recognition worked. Flag + real Cache Storage probe.
+const MOON_FLAG_KEY="eliya-english-moonshine-v1";
+function moonshineFlag(){
+  try{ const f=JSON.parse(localStorage.getItem(MOON_FLAG_KEY)); if(f&&f.model) return f; }catch(e){}
+  return null;
+}
+function markMoonshineReady(modelId){
+  try{ localStorage.setItem(MOON_FLAG_KEY,JSON.stringify({model:modelId||"",at:new Date().toISOString()})); }catch(e){}
+  renderEngineReady();
+}
+function renderEngineReady(){
+  $("dlFill").style.width="100%";
+  $("dlStatus").textContent="✅ המנוע מוכן על הטלפון, בלי מפתח ובלי חשבון.";
+  const b=$("dlBtn"); b.textContent="⬇️ הורדה מחדש (לא חובה)"; b.className="btn ghost";
+}
+function renderEngineMissing(){
+  $("dlFill").style.width="0%";
+  $("dlStatus").textContent="המנוע החדש עוד לא הורד.";
+  const b=$("dlBtn"); b.textContent="⬇️ הורדת המנוע החדש"; b.className="btn slow";
+}
+// Probe Cache Storage for actual Moonshine ONNX files (Transformers.js
+// browser cache). Query string (?v=) does not affect origin storage.
+async function probeMoonshineCache(){
+  try{
+    if(!("caches" in window)) return null;
+    for(const name of await caches.keys()){
+      const cache=await caches.open(name);
+      for(const req of await cache.keys()){
+        const u=req.url||"";
+        if(u.includes("moonshine")&&u.includes(".onnx")){
+          const model=MOONSHINE_MODELS.find(m=>u.includes(m.id));
+          return model?model.id:"moonshine";
+        }
+      }
+    }
+  }catch(e){}
+  return null;
+}
+async function initEngineStatus(){
+  $("dlStatus").textContent="בודק אם המנוע כבר על הטלפון…";
+  const flag=moonshineFlag();
+  const cached=await probeMoonshineCache();
+  if(cached){ markMoonshineReady(cached); return; }
+  if(flag){ renderEngineReady(); return; } // probe inconclusive: trust flag
+  renderEngineMissing();
+}
 function moonshineWorker(){
   if(moonWorker) return moonWorker;
   const code=`
@@ -573,11 +622,10 @@ function moonshineWorker(){
       const pct=d.total?Math.min(100,Math.round(d.loaded/d.total*100)):(d.progress?Math.round(d.progress):0);
       if(pct>0){ $("dlFill").style.width=pct+"%"; $("dlStatus").textContent=`מורידה את מנוע הדיבור… ${pct}% (פעם אחת בלבד, עדיף Wi-Fi)`; }
     }else if(d.type==="ready"){
-      $("dlFill").style.width="100%";
-      $("dlStatus").textContent="✅ מנוע Moonshine מוכן על המכשיר, בלי מפתח ובלי חשבון.";
-      $("dlBtn").textContent="✅ המנוע מוכן";
+      markMoonshineReady(d.model);
       if(moonPending.has("load")){ moonPending.get("load").resolve(d.model); moonPending.delete("load"); }
     }else if(d.type==="result"){
+      if(!moonshineFlag()) markMoonshineReady(moonModelLabel);
       const p=moonPending.get(d.id); if(p){ moonPending.delete(d.id); p.resolve(d.text); }
     }else if(d.type==="error"){
       const key=d.id||"load"; const p=moonPending.get(key);
@@ -602,7 +650,9 @@ function ensureMoonshine(){
     let lastErr=null;
     for(const model of MOONSHINE_MODELS){
       try{
-        $("dlStatus").textContent=`מורידה את ${model.label} (כ־${model.mb}MB, פעם אחת, עדיף Wi-Fi)…`;
+        $("dlStatus").textContent=moonshineFlag()
+          ? `טוען את ${model.label} מהטלפון…`
+          : `מורידה את ${model.label} (כ־${model.mb}MB, פעם אחת, עדיף Wi-Fi)…`;
         await loadMoonshineModel(model);
         moonModelLabel=model.label;
         return model.label;
@@ -945,6 +995,7 @@ $("dlBtn").onclick = async ()=>{
   $("dlBtn").disabled=false;
 };
 initSettingsUI();
+initEngineStatus();
 if("speechSynthesis" in window) speechSynthesis.getVoices();
 renderHome();
 setTimeout(()=>loadNarrationData().catch(()=>{}),1500); // warm narration cache
