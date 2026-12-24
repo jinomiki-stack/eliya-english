@@ -233,6 +233,7 @@ function renderHome(){
 }
 function startTopic(id){
   topic = TOPICS.find(t=>t.id===id); idx=0; sessionStars=0; sessionDone=[];
+  loadNarrationData().catch(()=>{});
   touchStreak(); show("practice"); renderItem();
 }
 function item(){ return topic.items[idx]; }
@@ -246,24 +247,71 @@ function renderItem(){
   $("counter").textContent = `${topic.name} · ${idx+1}/${topic.items.length}`;
   $("barFill").style.width = (idx/topic.items.length*100)+"%";
   $("sentence").innerHTML = en.split(" ").map(w=>`<span class="w" data-w="${w.replace(/[^A-Za-z']/g,"")}">${w}</span>`).join(" ");
-  document.querySelectorAll(".sentence .w").forEach(el=>el.onclick=()=>{ stopMic(true); speak(el.dataset.w,0.75); });
+  document.querySelectorAll(".sentence .w").forEach(el=>el.onclick=()=>{ stopMic(true); speak(el.dataset.w,0.8); });
   $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
   $("nextBtn").classList.add("hidden"); $("selfBtn").classList.toggle("hidden", !micBroken);
   $("micLabel").textContent = micBroken ? "המיקרופון לא זמין כאן" : "לחצי ודברי באנגלית";
-  speak(en,0.72);
+  speak(en,0.85);
 }
-function speak(text,rate){
+// Natural American narration: pre-generated neural-voice clips in audio.js
+// (loaded lazily, cached by the browser), with device speechSynthesis only
+// as a fallback if a clip is missing or fails to play.
+let narrationAudio=null, narrationDataPromise=null;
+function narrationKey(text){ return text.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,""); }
+function loadNarrationData(){
+  if(window.ELIYA_AUDIO) return Promise.resolve(window.ELIYA_AUDIO);
+  if(!narrationDataPromise){
+    narrationDataPromise=new Promise((resolve,reject)=>{
+      const s=document.createElement("script");
+      s.src="audio.js"; s.onload=()=>resolve(window.ELIYA_AUDIO||{});
+      s.onerror=()=>{ narrationDataPromise=null; reject(new Error("audio-load")); };
+      document.head.appendChild(s);
+    });
+  }
+  return narrationDataPromise;
+}
+function stopNarration(){
+  if(narrationAudio){ try{ narrationAudio.pause(); }catch(e){} narrationAudio=null; }
+  try{ speechSynthesis.cancel(); }catch(e){}
+}
+function bestEnglishVoice(){
+  const voices=speechSynthesis.getVoices().filter(v=>v.lang && v.lang.toLowerCase().startsWith("en"));
+  const score=v=>{
+    const n=(v.name||"").toLowerCase(); let s=0;
+    if(v.lang.toLowerCase()==="en-us") s+=40;
+    if(n.includes("google us english")) s+=50;
+    if(/aria|jenny|samantha|zira|female|woman/.test(n)) s+=25;
+    if(n.includes("natural")||n.includes("neural")) s+=20;
+    if(v.localService===false) s+=5;
+    return s;
+  };
+  return voices.sort((a,b)=>score(b)-score(a))[0]||null;
+}
+function speakFallback(text,rate){
   try{
-    speechSynthesis.cancel();
     const u=new SpeechSynthesisUtterance(text);
-    u.lang="en-US"; u.rate=rate||0.9;
-    const v=speechSynthesis.getVoices().find(v=>v.lang && v.lang.startsWith("en"));
-    if(v) u.voice=v;
+    u.lang="en-US"; u.rate=rate||0.92; u.pitch=1.0;
+    const v=bestEnglishVoice(); if(v) u.voice=v;
     speechSynthesis.speak(u);
   }catch(e){}
 }
-$("slowBtn").onclick=()=>{ stopMic(true); speak(item()[0],0.6); };
-$("normalBtn").onclick=()=>{ stopMic(true); speak(item()[0],0.95); };
+async function speak(text,rate){
+  stopNarration();
+  const r=rate||0.92;
+  try{
+    const data=await loadNarrationData();
+    const src=data[narrationKey(text)];
+    if(!src){ speakFallback(text,r); return; }
+    const a=new Audio(src);
+    narrationAudio=a;
+    a.playbackRate=r;
+    try{ a.preservesPitch=true; a.webkitPreservesPitch=true; }catch(e){}
+    a.onerror=()=>{ if(narrationAudio===a){ narrationAudio=null; speakFallback(text,r); } };
+    await a.play();
+  }catch(e){ speakFallback(text,r); }
+}
+$("slowBtn").onclick=()=>{ stopMic(true); speak(item()[0],0.62); };
+$("normalBtn").onclick=()=>{ stopMic(true); speak(item()[0],1.0); };
 $("backBtn").onclick=renderHome;
 $("homeBtn").onclick=renderHome;
 $("skipBtn").onclick=advance;
@@ -609,7 +657,7 @@ async function recordClip(){
   }
   if(gen!==micGen||micState!=="opening"){ stream.getTracks().forEach(t=>t.stop()); throw new Error("cancelled"); }
   $("micNote").classList.add("hidden");
-  speechSynthesis.cancel();
+  stopNarration();
   const actx=new (window.AudioContext||window.webkitAudioContext)();
   const src=actx.createMediaStreamSource(stream);
   const analyser=actx.createAnalyser(); analyser.fftSize=1024; src.connect(analyser);
@@ -820,7 +868,7 @@ async function startGoogle(){
   }
   if(gen!==micGen || micState!=="opening") return; // cancelled while opening
   note.classList.add("hidden");
-  speechSynthesis.cancel();
+  stopNarration();
   const r=new SR(); rec=r;
   r.lang="en-US"; r.interimResults=true; r.continuous=true; r.maxAlternatives=3;
   micFinal=""; micInterim=""; micCandidates=[]; micHeardSpeech=false; micEvaluated=false;
@@ -899,6 +947,7 @@ $("dlBtn").onclick = async ()=>{
 initSettingsUI();
 if("speechSynthesis" in window) speechSynthesis.getVoices();
 renderHome();
+setTimeout(()=>loadNarrationData().catch(()=>{}),1500); // warm narration cache
 </script>
 </body>
 </html>
