@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- eliya-english 2026-12-29-level2-v1 : Mandarin-style capture pipeline + Level 2 -->
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -55,6 +56,11 @@
   .dlbar { height:14px; background:#eef2f8; border-radius:99px; overflow:hidden; margin:10px 0 6px; }
   .dlbar > div { height:100%; width:0; background:linear-gradient(90deg,#f76b15,#12a594); transition:width .3s; }
   .engineTag { color:#8a97ad; font-size:14px; min-height:20px; }
+  .sectionTitle { grid-column:1/-1; font-size:21px; font-weight:800; margin:14px 2px 0; }
+  .lvlBadge { display:inline-block; background:#fff0c2; color:#8a6d00; border-radius:999px; padding:2px 10px; font-size:13px; font-weight:800; margin-top:6px; }
+  .meter { height:16px; background:#eef2f8; border-radius:99px; overflow:hidden; margin:8px auto 4px; max-width:340px; display:none; }
+  .meter > div { height:100%; width:0; background:linear-gradient(90deg,#51cf66,#ffd43b,#e5484d); transition:width .08s; }
+  .meterHint { font-size:14px; color:#5a6a86; font-weight:600; min-height:20px; }
   .testlog { direction:ltr; text-align:left; font-size:14px; line-height:1.7; max-height:220px; overflow:auto; background:#f6f9fd; border-radius:12px; padding:10px 12px; margin-top:10px; white-space:pre-wrap; }
 </style>
 </head>
@@ -69,6 +75,7 @@
       <div class="stat">🔥 רצף <span id="streak">0</span> ימים</div>
       <div class="stat">🏆 רמה <span id="level">1</span></div>
     </div>
+    <p class="sub" style="font-weight:700;color:#8a6d00">🚀 חדש: רמה 2 — משפטים ארוכים ומאתגרים יותר!</p>
     <div class="topics" id="topics"></div>
 
     <div class="panel" id="enginePanel">
@@ -117,11 +124,14 @@
       </div>
       <button class="mic" id="micBtn" aria-label="מיקרופון">🎤</button>
       <div class="miclabel" id="micLabel">לחצי ודברי באנגלית</div>
+      <div class="meter" id="micMeter"><div id="micLevel"></div></div>
+      <div class="meterHint" id="meterHint"></div>
       <div class="feedback" id="feedback"></div>
       <div class="heard" id="heard"></div>
       <div class="engineTag" id="engineTag"></div>
       <div class="row">
         <button class="btn ghost hidden" id="selfBtn">😊 אמרתי נכון</button>
+        <button class="btn ghost hidden" id="selfPlayBtn">🎧 שמעי את עצמך</button>
         <button class="btn next hidden" id="nextBtn">הבא ←</button>
       </div>
       <div class="row">
@@ -148,6 +158,7 @@
 
 <script>
 "use strict";
+const APP_VERSION="2026-12-29-level2-v1";
 const TOPICS = [
  {id:"hello", emo:"👋", name:"שלום והיכרות", items:[
   ["Hello","שלום","👋"],["Hi","היי","😊"],["My name is Eliya","קוראים לי אליה","🌸"],
@@ -195,7 +206,59 @@ const TOPICS = [
   ["Red","אדום","🔴"],["Blue","כחול","🔵"],["One","אחת","1️⃣"],["Two","שתיים","2️⃣"],
   ["Three","שלוש","3️⃣"],["I like pink","אני אוהבת ורוד","🩷"],
   ["The sun is yellow","השמש צהובה","☀️"],["I see five stars","אני רואה חמישה כוכבים","⭐"],
-  ["Ten","עשר","🔟"],["My favorite color is purple","הצבע האהוב עליי הוא סגול","🟣"]]}
+  ["Ten","עשר","🔟"],["My favorite color is purple","הצבע האהוב עליי הוא סגול","🟣"]]},
+ {id:"l2-questions", level:2, emo:"❓", name:"שאלות ותשובות", items:[
+  ["What is your name?","מה שמך?","🌸"],["Where do you live?","איפה את גרה?","🏠"],
+  ["How old are you?","בת כמה את?","🎂"],["How many brothers do you have?","כמה אחים יש לך?","👦"],
+  ["Can you swim very well?","את יודעת לשחות טוב מאוד?","🏊"],
+  ["Do you like ice cream?","את אוהבת גלידה?","🍦"],
+  ["What is your favorite color?","מה הצבע האהוב עלייך?","🎨"],
+  ["Where is my book?","איפה הספר שלי?","📖"],
+  ["Can I have some water?","אפשר לקבל קצת מים?","💧"],
+  ["Do you want to play?","את רוצה לשחק?","⚽"]]},
+ {id:"l2-day", level:2, emo:"🌅", name:"היום שלי — אתגר", items:[
+  ["I get up at seven","אני קמה בשבע","⏰"],["I wash my face","אני שוטפת פנים","🚿"],
+  ["I eat eggs for breakfast","אני אוכלת ביצים לארוחת בוקר","🍳"],
+  ["I walk to school","אני הולכת ברגל לבית הספר","🎒"],
+  ["We learn English at school","אנחנו לומדים אנגלית בבית הספר","🔤"],
+  ["After school I play outside","אחרי בית הספר אני משחקת בחוץ","🌳"],
+  ["I help my mom at home","אני עוזרת לאמא בבית","💗"],
+  ["In the evening I read a story","בערב אני קוראת סיפור","📚"],
+  ["I go to sleep at nine","אני הולכת לישון בתשע","🌙"],
+  ["Tomorrow will be a great day","מחר יהיה יום נהדר","🌈"]]},
+ {id:"l2-nature", level:2, emo:"🦋", name:"חיות וטבע", items:[
+  ["The butterfly is very pretty","הפרפר יפה מאוד","🦋"],
+  ["Birds can fly in the sky","ציפורים יכולות לעוף בשמיים","🐦"],
+  ["Fish swim in the water","דגים שוחים במים","🐠"],
+  ["The elephant is big and gray","הפיל גדול ואפור","🐘"],
+  ["I see a rainbow in the sky","אני רואה קשת בשמיים","🌈"],
+  ["The sun is hot today","השמש חמה היום","☀️"],
+  ["Flowers grow in our garden","פרחים גדלים בגינה שלנו","🌷"],
+  ["The rabbit likes to eat carrots","הארנב אוהב לאכול גזר","🐰"],
+  ["Bees make sweet honey","דבורים מכינות דבש מתוק","🐝"],
+  ["I love to walk in nature","אני אוהבת לטייל בטבע","🌲"]]},
+ {id:"l2-food", level:2, emo:"🍓", name:"אוכל וטעמים", items:[
+  ["I like strawberries and bananas","אני אוהבת תותים ובננות","🍓"],
+  ["Can I have a sandwich please?","אפשר כריך בבקשה?","🥪"],
+  ["My favorite food is pizza","המאכל האהוב עליי הוא פיצה","🍕"],
+  ["I drink orange juice in the morning","אני שותה מיץ תפוזים בבוקר","🍊"],
+  ["The soup is hot and tasty","המרק חם וטעים","🍲"],
+  ["I want a piece of cake","אני רוצה חתיכת עוגה","🍰"],
+  ["Vegetables help me grow strong","ירקות עוזרים לי לגדול חזקה","🥕"],
+  ["I do not like spicy food","אני לא אוהבת אוכל חריף","🌶️"],
+  ["We eat dinner with my family","אנחנו אוכלים ארוחת ערב עם המשפחה","🍽️"],
+  ["Chocolate milk is my favorite","שוקו הוא האהוב עליי","🍫"]]},
+ {id:"l2-can", level:2, emo:"💪", name:"אני יכולה!", items:[
+  ["I can ride a bike","אני יכולה לרכוב על אופניים","🚲"],
+  ["I can sing a song","אני יכולה לשיר שיר","🎵"],
+  ["I can draw a beautiful picture","אני יכולה לצייר ציור יפה","🎨"],
+  ["I want to learn new things","אני רוצה ללמוד דברים חדשים","🌟"],
+  ["I feel happy when I play","אני מרגישה שמחה כשאני משחקת","😄"],
+  ["Sometimes I feel a little shy","לפעמים אני מרגישה קצת ביישנית","🙈"],
+  ["I am proud of myself","אני גאה בעצמי","🏆"],
+  ["My friends are kind and funny","החברות שלי נחמדות ומצחיקות","👭"],
+  ["We help each other every day","אנחנו עוזרות אחת לשנייה כל יום","🤝"],
+  ["I will try again and again","אני אנסה שוב ושוב","💪"]]}
 ];
 
 const KEY = "eliya-english-progress-v1";
@@ -222,12 +285,15 @@ let micState="idle", micGen=0, rec=null, micTimers=[], micFinal="", micInterim="
 
 function show(id){ ["home","practice","summary"].forEach(s=>$(s).classList.toggle("hidden", s!==id)); window.scrollTo(0,0); }
 function renderHome(){
-  stopMic(true);
+  stopMic(true); releaseWarmMic();
   $("stars").textContent=P.stars; $("streak").textContent=P.streak||0; $("level").textContent=level();
-  $("topics").innerHTML = TOPICS.map(t=>{
+  const card=t=>{
     const done = t.items.filter((_,i)=>P.done[t.id+":"+i]).length;
-    return `<button class="topic" data-id="${t.id}"><span class="emo">${t.emo}</span>${t.name}<span class="prog">${done}/${t.items.length} הושלמו</span></button>`;
-  }).join("");
+    return `<button class="topic" data-id="${t.id}"><span class="emo">${t.emo}</span>${t.name}${t.level===2?'<span class="lvlBadge">רמה 2 ⭐</span>':""}<span class="prog">${done}/${t.items.length} הושלמו</span></button>`;
+  };
+  $("topics").innerHTML =
+    '<div class="sectionTitle">⭐ רמה 1 — הבסיס</div>' + TOPICS.filter(t=>t.level!==2).map(card).join("") +
+    '<div class="sectionTitle">🚀 רמה 2 — אתגר</div>' + TOPICS.filter(t=>t.level===2).map(card).join("");
   document.querySelectorAll(".topic").forEach(b=>b.onclick=()=>startTopic(b.dataset.id));
   show("home");
 }
@@ -244,12 +310,12 @@ function renderItem(){
   stopMic(true);
   const [en,he,emo]=item();
   $("emo").textContent=emo; $("hebrew").textContent=he;
-  $("counter").textContent = `${topic.name} · ${idx+1}/${topic.items.length}`;
+  $("counter").textContent = `${topic.level===2?"רמה 2 ⭐ · ":""}${topic.name} · ${idx+1}/${topic.items.length}`;
   $("barFill").style.width = (idx/topic.items.length*100)+"%";
   $("sentence").innerHTML = en.split(" ").map(w=>`<span class="w" data-w="${w.replace(/[^A-Za-z']/g,"")}">${w}</span>`).join(" ");
   document.querySelectorAll(".sentence .w").forEach(el=>el.onclick=()=>{ stopMic(true); speak(el.dataset.w,0.8); });
   $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
-  $("nextBtn").classList.add("hidden"); $("selfBtn").classList.toggle("hidden", !micBroken);
+  $("nextBtn").classList.add("hidden"); $("selfBtn").classList.toggle("hidden", !micBroken); $("selfPlayBtn").classList.add("hidden");
   $("micLabel").textContent = micBroken ? "המיקרופון לא זמין כאן" : "לחצי ודברי באנגלית";
   speak(en,0.85);
 }
@@ -263,7 +329,7 @@ function loadNarrationData(){
   if(!narrationDataPromise){
     narrationDataPromise=new Promise((resolve,reject)=>{
       const s=document.createElement("script");
-      s.src="audio.js"; s.onload=()=>resolve(window.ELIYA_AUDIO||{});
+      s.src="audio.js?v="+APP_VERSION; s.onload=()=>resolve(window.ELIYA_AUDIO||{});
       s.onerror=()=>{ narrationDataPromise=null; reject(new Error("audio-load")); };
       document.head.appendChild(s);
     });
@@ -465,7 +531,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // Silence before auto-close: ~1.2s after the last speech/interim result.
 // Language apps typically wait ~0.8-1.5s; for a 10-year-old saying 2-5 words,
 // 1.2s avoids cutting her off mid-sentence while still closing promptly.
-const SILENCE_MS = 1200, NO_SPEECH_MS = 6000;
+const SILENCE_MS = 1500, NO_SPEECH_MS = 6000;
 
 function micUI(state){
   const btn=$("micBtn"), label=$("micLabel");
@@ -675,28 +741,121 @@ async function transcribeMoonshine(float16k){
   });
 }
 
-// ---------- Raw clip recording (same clip reusable across engines) ----------
-let clipRec=null, lastClipUrl="";
+// ---------- Recording pipeline (record first, then recognize) ----------
+// Ported 2026-12-29 from Jino's Mandarin app, where it made most attempts
+// land well: capture raw PCM locally with a live level meter and VAD, keep
+// the mic warm between attempts, signal "speak now" only once real audio
+// is flowing, keep a 300ms tail after a manual stop, clean the clip
+// (80Hz high-pass, silence trim with padding, 16kHz mono, capped peak
+// normalization), and only then hand it to Moonshine. A no-speech clip is
+// never sent to the engine and never counts as a failed attempt. Chrome
+// noise suppression / AGC stay ON: turning them off in Dec 2026 raised
+// the noise floor and made Moonshine return empty.
+const MIC_CONSTRAINTS={audio:{channelCount:{ideal:1},echoCancellation:true,noiseSuppression:true,autoGainControl:true}};
+let clipRec=null, lastClipUrl="", warmStream=null, warmCtx=null, warmIdleTimer=null;
+async function getWarmMic(){
+  if(warmStream&&warmStream.getAudioTracks().some(t=>t.readyState==="live")) return warmStream;
+  warmStream=await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
+  return warmStream;
+}
+function releaseWarmMic(){
+  if(warmIdleTimer){ clearTimeout(warmIdleTimer); warmIdleTimer=null; }
+  if(clipRec) return; // never yank the mic mid-recording
+  if(warmStream){ warmStream.getTracks().forEach(t=>t.stop()); warmStream=null; }
+  if(warmCtx){ try{ warmCtx.close(); }catch(e){} warmCtx=null; }
+}
+function scheduleWarmRelease(){
+  if(warmIdleTimer) clearTimeout(warmIdleTimer);
+  // Keep the mic warm ~90s so the next attempt has no reopen/AGC ramp,
+  // then release it for privacy and battery.
+  warmIdleTimer=setTimeout(releaseWarmMic,90000);
+}
+function micSettingsText(){
+  try{
+    const t=warmStream&&warmStream.getAudioTracks()[0];
+    const st=t&&t.getSettings?t.getSettings():{};
+    const yn=v=>v===undefined?"?":v?"on":"off";
+    return `mic ns:${yn(st.noiseSuppression)} agc:${yn(st.autoGainControl)} ec:${yn(st.echoCancellation)}`;
+  }catch(e){ return ""; }
+}
+function setMeter(level){ // level 0..1, or null to hide
+  const m=$("micMeter");
+  if(level===null){ m.style.display="none"; $("micLevel").style.width="0%"; $("meterHint").textContent=""; return; }
+  m.style.display="block";
+  $("micLevel").style.width=Math.min(100,Math.round(level*100))+"%";
+  $("meterHint").textContent="🎚️ המד מראה כמה חזק הקול שלך";
+}
+function mergeChunks(chunks){
+  let n=0; chunks.forEach(c=>n+=c.length);
+  const out=new Float32Array(n); let o=0;
+  chunks.forEach(c=>{ out.set(c,o); o+=c.length; });
+  return out;
+}
+// Pure DSP, unit-tested with synthetic audio: 80Hz high-pass, adaptive
+// VAD trim with padding, downsample to 16kHz, peak-normalize toward
+// -3dB with gain capped at x6 (Eliya history: aggressive gain on raw
+// noise made Moonshine return empty, so the cap stays modest), silence
+// padding, and a 0.8s minimum so short single words keep their shape.
+function processTake(raw,sr,trim){
+  const hp=new Float32Array(raw.length), a=1/(1+2*Math.PI*80/sr);
+  let prevIn=0,prevOut=0;
+  for(let i=0;i<raw.length;i++){ const y=a*(prevOut+raw[i]-prevIn); hp[i]=y; prevIn=raw[i]; prevOut=y; }
+  const frame=Math.max(1,Math.round(sr*0.02)), frames=[];
+  for(let i=0;i+frame<=hp.length;i+=frame){
+    let sum=0,p=0;
+    for(let j=i;j<i+frame;j++){ sum+=hp[j]*hp[j]; p=Math.max(p,Math.abs(hp[j])); }
+    frames.push({rms:Math.sqrt(sum/frame),peak:p});
+  }
+  const sorted=frames.map(f=>f.rms).sort((x,y)=>x-y);
+  const noise=sorted.length?sorted[Math.floor(sorted.length*0.2)]:0;
+  const thr=Math.max(0.008,noise*3);
+  let first=-1,last=-1,peak=0;
+  frames.forEach((f,i)=>{ peak=Math.max(peak,f.peak); if(f.rms>thr){ if(first<0)first=i; last=i; } });
+  const speech=first>=0&&peak>=0.02;
+  let start=0,end=hp.length;
+  if(trim&&speech){
+    start=Math.max(0,first*frame-Math.round(sr*0.30));
+    end=Math.min(hp.length,(last+1)*frame+Math.round(sr*0.35));
+  }
+  const seg=hp.subarray(start,end);
+  const ratio=sr/16000, outLen=Math.max(1,Math.floor(seg.length/ratio));
+  const out=new Float32Array(outLen); let outPeak=0;
+  for(let i=0;i<outLen;i++){
+    const s0=Math.floor(i*ratio), s1=Math.max(s0+1,Math.floor((i+1)*ratio));
+    let sum=0; for(let j=s0;j<s1&&j<seg.length;j++) sum+=seg[j];
+    out[i]=sum/(s1-s0); outPeak=Math.max(outPeak,Math.abs(out[i]));
+  }
+  const gain=outPeak>0.01?Math.min(6,0.72/outPeak):1;
+  const pad=Math.round(16000*0.25);
+  let total=outLen+pad*2;
+  if(total<12800) total=12800; // 0.8s minimum, extra silence split evenly
+  const padded=new Float32Array(total), off=Math.floor((total-outLen)/2);
+  for(let i=0;i<outLen;i++) padded[off+i]=Math.max(-1,Math.min(1,out[i]*gain));
+  return {samples:padded,speech,peak,noise,gain,
+    speechSec:speech?((last-first+1)*frame)/sr:0,
+    sentSec:padded.length/16000};
+}
 function cancelClip(){
   if(!clipRec) return;
-  const c=clipRec; clipRec=null;
-  clearInterval(c.poll);
-  try{ c.mr.onstop=null; if(c.mr.state!=="inactive") c.mr.stop(); }catch(e){}
-  c.stream.getTracks().forEach(t=>t.stop());
-  try{ c.actx.close(); }catch(e){}
+  const c=clipRec; clipRec=null; c.cancelled=true;
+  c.timers.forEach(clearTimeout);
+  try{ c.proc.disconnect(); }catch(e){}
+  try{ c.src.disconnect(); }catch(e){}
+  setMeter(null);
+  scheduleWarmRelease();
   if(c.reject) c.reject(new Error("cancelled"));
 }
 // Records with the familiar cues: orange opening, green pulsing + vibration
-// when truly live, second tap finishes, ~1.2s trailing silence auto-closes,
-// 6s no-speech closes gently. Resolves {float16k, wavBlob} or null (no speech).
+// only once real mic audio is flowing (chunks captured before the green
+// are kept as pre-roll), second tap finishes with a 300ms tail, ~1.5s
+// trailing silence auto-closes, 6s no-speech closes gently. Resolves
+// {float16k,wavBlob,meta,raw,sr} or {nospeech:true,...}.
 async function recordClip(){
   micState="opening"; micCancel=false; const gen=++micGen; micUI("opening");
   $("feedback").textContent=""; $("heard").textContent=""; $("engineTag").textContent="";
+  $("selfPlayBtn").classList.add("hidden");
   let stream;
-  // Chrome default audio processing (noise suppression / AGC on). Turning
-  // these off (Dec 2026) raised the noise floor above the trim threshold,
-  // so Moonshine got 3-4s of noise and returned empty. Defaults worked.
-  try{ stream=await navigator.mediaDevices.getUserMedia({audio:true}); }
+  try{ stream=await getWarmMic(); }
   catch(e){
     if(gen!==micGen) throw new Error("cancelled");
     micBroken=true; resetMic();
@@ -705,99 +864,83 @@ async function recordClip(){
     note.classList.remove("hidden"); $("selfBtn").classList.remove("hidden");
     throw new Error("mic-blocked");
   }
-  if(gen!==micGen||micState!=="opening"){ stream.getTracks().forEach(t=>t.stop()); throw new Error("cancelled"); }
+  if(gen!==micGen||micState!=="opening"){ scheduleWarmRelease(); throw new Error("cancelled"); }
+  if(warmIdleTimer){ clearTimeout(warmIdleTimer); warmIdleTimer=null; }
   $("micNote").classList.add("hidden");
   stopNarration();
-  const actx=new (window.AudioContext||window.webkitAudioContext)();
-  const src=actx.createMediaStreamSource(stream);
-  const analyser=actx.createAnalyser(); analyser.fftSize=1024; src.connect(analyser);
-  const chunks=[]; const mr=new MediaRecorder(stream);
-  let firstChunk; const firstData=new Promise(r=>{ firstChunk=r; });
-  mr.ondataavailable=e=>{ if(e.data.size){ chunks.push(e.data); firstChunk(); } };
-  const done=new Promise((resolve,reject)=>{ clipRec={stream,actx,mr,chunks,resolve,reject,poll:null,heard:false,firstVoice:0,lastVoice:0,startedAt:Date.now(),peak:0}; });
-  mr.start(100);
-  // Green "speak now" only once the recorder is truly capturing, so the word
-  // onset is never spoken into a not-yet-live microphone.
-  await Promise.race([firstData,new Promise(r=>setTimeout(r,500))]);
-  if(gen!==micGen||micState!=="opening"){ stream.getTracks().forEach(t=>t.stop()); throw new Error("cancelled"); }
-  clipRec.startedAt=Date.now();
-  micState="live"; micUI("live");
-  if(navigator.vibrate) navigator.vibrate(60);
-  const buf=new Uint8Array(analyser.fftSize);
+  if(!warmCtx) warmCtx=new (window.AudioContext||window.webkitAudioContext)();
+  try{ await warmCtx.resume(); }catch(e){}
+  if(gen!==micGen||micState!=="opening"){ scheduleWarmRelease(); throw new Error("cancelled"); }
+  const sr=warmCtx.sampleRate;
+  const src=warmCtx.createMediaStreamSource(stream);
+  const proc=warmCtx.createScriptProcessor(4096,1,1);
+  const mute=warmCtx.createGain(); mute.gain.value=0;
+  const c={chunks:[],sr,src,proc,heard:false,noiseEst:0.004,ready:false,
+           finishing:false,cancelled:false,timers:[],resolve:null,reject:null};
+  const done=new Promise((resolve,reject)=>{ c.resolve=resolve; c.reject=reject; });
+  clipRec=c;
   const cap=Math.min(20000,8000+words(item()[0]).length*2000);
-  clipRec.poll=setInterval(()=>{
-    if(!clipRec) return;
-    analyser.getByteTimeDomainData(buf);
-    let sum=0; for(let i=0;i<buf.length;i++){ const v=(buf[i]-128)/128; sum+=v*v; }
-    const rms=Math.sqrt(sum/buf.length);
-    const now=Date.now();
-    if(rms>clipRec.peak) clipRec.peak=rms;
-    if(rms>0.045){ if(!clipRec.heard) clipRec.firstVoice=now; clipRec.heard=true; clipRec.lastVoice=now; }
-    if(!clipRec.heard && now-clipRec.startedAt>NO_SPEECH_MS) stopClip("nospeech");
-    else if(clipRec.heard && now-clipRec.lastVoice>SILENCE_MS) stopClip("silence");
-    else if(now-clipRec.startedAt>cap) stopClip("cap");
-  },90);
+  proc.onaudioprocess=e=>{
+    if(clipRec!==c||c.cancelled) return;
+    const input=e.inputBuffer.getChannelData(0);
+    c.chunks.push(new Float32Array(input)); // pre-roll kept from the start
+    let sum=0; for(let i=0;i<input.length;i++) sum+=input[i]*input[i];
+    const rms=Math.sqrt(sum/input.length);
+    setMeter(Math.min(1,rms*3.5));
+    if(!c.ready){
+      c.ready=true;
+      // Green "speak now" only now that real audio is flowing.
+      micState="live"; micUI("live");
+      if(navigator.vibrate) navigator.vibrate(60);
+      c.timers.push(setTimeout(()=>{ if(!c.heard) finishClip("nospeech"); },NO_SPEECH_MS));
+      c.timers.push(setTimeout(()=>finishClip("cap"),cap));
+    }
+    const thr=Math.max(0.012,c.noiseEst*3);
+    if(rms>thr){
+      c.heard=true;
+      if(c.trailTimer) clearTimeout(c.trailTimer);
+      c.trailTimer=setTimeout(()=>{ if(c.heard) finishClip("silence"); },SILENCE_MS);
+      c.timers.push(c.trailTimer);
+    }else if(!c.heard){
+      c.noiseEst=c.noiseEst*0.9+rms*0.1;
+    }
+  };
+  src.connect(proc); proc.connect(mute); mute.connect(warmCtx.destination);
   return done;
 }
-function stopClip(reason){
-  if(!clipRec||micState!=="live") return;
+function finishClip(reason){
   const c=clipRec;
-  micState="stopping"; micUI("stopping"); clearInterval(c.poll);
-  c.mr.onstop=async()=>{
-    clipRec=null;
-    c.stream.getTracks().forEach(t=>t.stop());
-    try{
-      if(reason==="nospeech"||!c.heard){ try{c.actx.close();}catch(e){} c.resolve(null); return; }
-      const blob=new Blob(c.chunks,{type:c.mr.mimeType||"audio/webm"});
-      const raw=await blob.arrayBuffer();
-      const decoded=await c.actx.decodeAudioData(raw);
-      try{c.actx.close();}catch(e){}
-      const float16k=await to16kMono(decoded);
-      const prep=prepareClip(float16k);
-      const wav=encodeWav(prep.audio); lastClipUrl=URL.createObjectURL(wav); c.resolve({float16k:prep.audio,wavBlob:wav,meta:prep.meta});
-    }catch(e){ c.reject(e); }
-  };
-  try{ c.mr.stop(); }catch(e){ clipRec=null; c.reject(e); }
+  if(!c||c.finishing||c.cancelled) return;
+  c.finishing=true;
+  if(reason==="tap"){
+    // 300ms tail after a manual stop so the final sound is not clipped.
+    micState="stopping"; micUI("stopping");
+    c.timers.push(setTimeout(()=>completeClip(c,reason),300));
+  }else{
+    completeClip(c,reason);
+  }
 }
-async function to16kMono(decoded){
-  const len=Math.ceil(decoded.duration*16000);
-  const off=new OfflineAudioContext(1,len,16000);
-  const src=off.createBufferSource(); src.buffer=decoded; src.connect(off.destination); src.start();
-  const rendered=await off.startRendering();
-  return rendered.getChannelData(0);
-}
-// Audio prep = last known-good pipeline (sentences transcribed well):
-// simple fixed-threshold trim, 0.1s margins, NO gain normalization, NO
-// long silence padding. The Dec 2026 "short-word fix" (raw audio, x8 gain,
-// 0.5s pads, gentle trim) made Moonshine return empty on almost everything
-// and was reverted. Only addition: pad very short clips to 0.8s total with
-// silence, which cannot hurt longer clips.
-function peakOf(x){ let p=0; for(let i=0;i<x.length;i++){ const a=Math.abs(x[i]); if(a>p)p=a; } return p; }
-function trimSilence(x){
-  const thresh=0.012, pad=1600; // keep 0.1s padding each side
-  let a=0,b=x.length-1;
-  while(a<x.length&&Math.abs(x[a])<thresh) a++;
-  while(b>a&&Math.abs(x[b])<thresh) b--;
-  if(a>=b) return x;
-  return x.slice(Math.max(0,a-pad),Math.min(x.length,b+pad));
-}
-function padToMin(x,minSec){
-  const minLen=Math.round(minSec*16000);
-  if(x.length>=minLen) return x;
-  const y=new Float32Array(minLen), off=Math.floor((minLen-x.length)/2);
-  y.set(x,off); return y;
-}
-function clipStats(x){
-  let peak=0,sum=0,quiet=0;
-  for(let i=0;i<x.length;i++){ const a=Math.abs(x[i]); if(a>peak)peak=a; sum+=x[i]*x[i]; if(a<0.012)quiet++; }
-  return {dur:x.length/16000,peak,rms:Math.sqrt(sum/Math.max(1,x.length)),silence:quiet/Math.max(1,x.length)};
-}
-function prepareClip(x){
-  const raw=clipStats(x);
-  const audio=padToMin(trimSilence(x),0.8);
-  const sent=clipStats(audio);
-  const meta=`clip raw ${raw.dur.toFixed(1)}s sent ${sent.dur.toFixed(1)}s peak ${raw.peak.toFixed(2)} rms ${raw.rms.toFixed(3)} silence ${Math.round(raw.silence*100)}%`;
-  return {audio,meta};
+function stopClip(reason){ finishClip(reason); }
+function completeClip(c,reason){
+  if(c.cancelled) return;
+  if(clipRec===c) clipRec=null;
+  c.timers.forEach(clearTimeout);
+  try{ c.proc.disconnect(); }catch(e){}
+  try{ c.src.disconnect(); }catch(e){}
+  setMeter(null);
+  scheduleWarmRelease();
+  const raw=mergeChunks(c.chunks);
+  const take=processTake(raw,c.sr,true);
+  const wav=encodeWav(take.samples);
+  if(lastClipUrl) URL.revokeObjectURL(lastClipUrl);
+  lastClipUrl=URL.createObjectURL(wav);
+  const peakDb=take.peak>0?Math.round(20*Math.log10(take.peak)):-99;
+  const meta=`clip raw ${(raw.length/c.sr).toFixed(1)}s speech ${take.speechSec.toFixed(1)}s sent ${take.sentSec.toFixed(1)}s peak ${peakDb}dB gain x${take.gain.toFixed(1)} ${micSettingsText()}`;
+  if(!take.speech||reason==="nospeech"&&!c.heard){
+    c.resolve({nospeech:true,float16k:take.samples,wavBlob:wav,meta,raw,sr:c.sr});
+    return;
+  }
+  c.resolve({float16k:take.samples,wavBlob:wav,meta,raw,sr:c.sr});
 }
 function encodeWav(float16k){
   const n=float16k.length, buf=new ArrayBuffer(44+n*2), v=new DataView(buf);
@@ -806,7 +949,7 @@ function encodeWav(float16k){
   v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
   v.setUint32(24,16000,true); v.setUint32(28,32000,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
   wstr(36,"data"); v.setUint32(40,n*2,true);
-  for(let i=0;i<n;i++){ const s=Math.max(-1,Math.min(1,float16k[i])); v.setInt16(44+i*2,s*32767,true); }
+  for(let i=0;i<n;i++){ const sm=Math.max(-1,Math.min(1,float16k[i])); v.setInt16(44+i*2,sm*32767,true); }
   return new Blob([buf],{type:"audio/wav"});
 }
 
@@ -855,37 +998,62 @@ async function runClipEngine(engine){
   try{ clip=await recordClip(); }
   catch(e){ if(e.message!=="cancelled"&&e.message!=="mic-blocked") $("feedback").textContent="💛 משהו לא עבד, נסי שוב"; resetMic(); return; }
   resetMic();
-  if(!clip){ showResult(engine==="groq"?"Groq":moonModelLabel||"Moonshine","","no-speech"); return; }
+  if(lastClipUrl) $("selfPlayBtn").classList.remove("hidden");
+  if(clip.nospeech){
+    // Local VAD heard no clear speech: nothing was sent to the engine and
+    // this does not count as a failed attempt.
+    $("feedback").textContent="💛 לא שמעתי דיבור ברור, אז זה לא נספר כניסיון. לחצי שוב, חכי לירוק ודברי קרוב לטלפון";
+    $("engineTag").textContent="אפשר לשמוע את עצמך בכפתור למטה 🎧";
+    logTest(engine==="groq"?"Groq":moonModelLabel||"Moonshine",item()[0],"","no-speech",clip.meta);
+    micUI("idle");
+    return;
+  }
   $("micLabel").textContent="רגע, בודקת מה שמעתי… 🎧";
   try{
     if(engine==="groq"){
       const text=await transcribeGroq(clip.wavBlob);
       showResult("Groq",text,clip.meta);
     }else{
-      let text="",label=moonModelLabel||"Moonshine";
+      let text="",label=moonModelLabel||"Moonshine",meta=clip.meta,wavBlob=clip.wavBlob;
       try{ text=await transcribeMoonshine(clip.float16k); }
       catch(e){ text=""; }
       let m=matchTarget(item()[0],text);
+      if(m.outcome==="notcaptured"&&clip.raw){
+        // Automatic retry with the full, untrimmed recording before any
+        // fallback, exactly like the Mandarin pipeline.
+        try{
+          const full=processTake(clip.raw,clip.sr,false);
+          const text2=await transcribeMoonshine(full.samples);
+          const m2=matchTarget(item()[0],text2);
+          if(m2.avg>m.avg||(!text&&text2)){
+            text=text2; m=m2; meta=clip.meta+" | retry-full";
+            wavBlob=encodeWav(full.samples);
+            if(lastClipUrl) URL.revokeObjectURL(lastClipUrl);
+            lastClipUrl=URL.createObjectURL(wavBlob);
+          }
+        }catch(e){ /* keep first result */ }
+      }
       // Unsure (empty / not captured) + key set + auto -> Groq second opinion.
       if(engine==="auto"&&m.outcome==="notcaptured"&&(SET.groqKey||"").trim()){
         try{
-          const g=await transcribeGroq(clip.wavBlob);
+          const g=await transcribeGroq(wavBlob);
           if(matchTarget(item()[0],g).avg>m.avg){ text=g; label="Groq"; }
         }catch(e){ /* honest fallback: keep Moonshine result */ }
       }
       if(!text&&engine==="auto"&&!(SET.groqKey||"").trim()){
         // Moonshine heard nothing usable: honest note, Google next tap.
-        showResult(label,"",clip.meta);
+        showResult(label,"",meta);
         $("engineTag").textContent="מנוע: "+label+" · אם זה חוזר, אפשר לנסות מנוע גוגל בהגדרות למטה";
         return;
       }
-      showResult(label,text,clip.meta);
+      showResult(label,text,meta);
     }
   }catch(e){
     if(engine==="groq") $("feedback").textContent="💛 Groq לא ענה (אולי מפתח או חיבור). Moonshine עובד בלי מפתח, בחרי אותו בהגדרות למטה";
     else $("feedback").textContent="💛 משהו לא עבד, נסי שוב";
   }finally{
     micUI("idle");
+    if(lastClipUrl) $("selfPlayBtn").classList.remove("hidden");
   }
 }
 
@@ -906,7 +1074,7 @@ async function startGoogle(){
   $("feedback").textContent=""; $("heard").textContent="";
   // Explicit microphone permission first, so Chrome shows the prompt in order.
   try{
-    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
     stream.getTracks().forEach(t=>t.stop());
   }catch(e){
     if(gen!==micGen) return; // superseded/cancelled while opening
@@ -988,6 +1156,9 @@ $("micBtn").onclick = ()=>{
   if(engine==="google") startGoogle();
   else runClipEngine(engine);
 };
+$("selfPlayBtn").onclick=()=>{ stopMic(true); stopNarration(); if(lastClipUrl) new Audio(lastClipUrl).play(); };
+document.addEventListener("visibilitychange",()=>{ if(document.hidden){ stopMic(true); releaseWarmMic(); } });
+window.addEventListener("pagehide",()=>{ stopMic(true); releaseWarmMic(); });
 $("dlBtn").onclick = async ()=>{
   $("dlBtn").disabled=true;
   try{ await ensureMoonshine(); }
