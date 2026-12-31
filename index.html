@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- eliya-english 2026-12-29-level2-v1 : Mandarin-style capture pipeline + Level 2 -->
+<!-- eliya-english 2026-12-31-voices-v1 : success celebration + 5 selectable narrator voices -->
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
@@ -61,6 +61,24 @@
   .meter { height:16px; background:#eef2f8; border-radius:99px; overflow:hidden; margin:8px auto 4px; max-width:340px; display:none; }
   .meter > div { height:100%; width:0; background:linear-gradient(90deg,#51cf66,#ffd43b,#e5484d); transition:width .08s; }
   .meterHint { font-size:14px; color:#5a6a86; font-weight:600; min-height:20px; }
+  .voices { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+  .voiceCard { display:flex; gap:6px; align-items:stretch; }
+  .voiceBtn { flex:1; background:#f6f9fd; border:3px solid transparent; border-radius:16px; padding:12px 8px; font-family:inherit; font-size:17px; font-weight:800; color:#26324a; cursor:pointer; text-align:center; }
+  .voiceBtn .vemo { font-size:30px; display:block; }
+  .voiceBtn .vdesc { display:block; font-size:13px; color:#5a6a86; font-weight:600; margin-top:3px; }
+  .voiceBtn.selected { border-color:#12a594; background:#e6f7f3; }
+  .voicePreview { background:#eef2f8; border:none; border-radius:16px; width:52px; font-size:22px; cursor:pointer; }
+  #voiceStatus { font-weight:700; color:#137333; min-height:22px; }
+  #celebrate { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; background:rgba(255,247,230,.55); cursor:pointer; overflow:hidden; }
+  .celebCard { background:#fff; border-radius:28px; padding:30px 34px; text-align:center; box-shadow:0 12px 40px rgba(38,50,74,.25); animation:celebPop .45s ease; position:relative; z-index:2; max-width:88vw; }
+  @keyframes celebPop { 0%{transform:scale(.6)} 60%{transform:scale(1.08)} 100%{transform:scale(1)} }
+  .celebStars { font-size:52px; animation:celebBounce .6s ease infinite alternate; }
+  @keyframes celebBounce { from{transform:translateY(0)} to{transform:translateY(-12px)} }
+  #celebText { font-size:32px; font-weight:900; color:#137333; margin-top:8px; }
+  .celebSub { font-size:19px; font-weight:700; color:#5a6a86; margin-top:4px; }
+  #confetti { position:absolute; inset:0; pointer-events:none; }
+  .confettiPiece { position:absolute; top:-20px; width:10px; height:16px; border-radius:3px; animation:confettiFall linear forwards; }
+  @keyframes confettiFall { to { transform:translateY(110vh) rotate(720deg); opacity:.85; } }
   .testlog { direction:ltr; text-align:left; font-size:14px; line-height:1.7; max-height:220px; overflow:auto; background:#f6f9fd; border-radius:12px; padding:10px 12px; margin-top:10px; white-space:pre-wrap; }
 </style>
 </head>
@@ -77,6 +95,13 @@
     </div>
     <p class="sub" style="font-weight:700;color:#8a6d00">🚀 חדש: רמה 2 — משפטים ארוכים ומאתגרים יותר!</p>
     <div class="topics" id="topics"></div>
+
+    <div class="panel" id="voicePanel">
+      <h2>🗣️ בחרי קול</h2>
+      <p>איזה קול יקריא לך את המילים באנגלית? לחצי ▶ כדי לשמוע דוגמה, ולחצי על הקול כדי לבחור אותו.</p>
+      <div class="voices" id="voices"></div>
+      <p id="voiceStatus"></p>
+    </div>
 
     <div class="panel" id="enginePanel">
       <h2>🎧 מנוע הדיבור החדש</h2>
@@ -156,9 +181,19 @@
   </section>
 </div>
 
+<div id="celebrate" class="hidden" role="status" aria-live="polite">
+  <div id="confetti"></div>
+  <div class="celebCard">
+    <div class="celebStars">⭐🎉⭐</div>
+    <div id="celebText">🎉 כל הכבוד, אליה!</div>
+    <div class="celebSub">אמרת את זה מצוין! 💛</div>
+  </div>
+</div>
+
 <script>
 "use strict";
-const APP_VERSION="2026-12-29-level2-v1";
+const APP_VERSION="2026-12-31-voices-v1";
+const ARIA_AUDIO_VERSION="2026-12-29-level2-v1"; // keep Aria URL stable: no re-download
 const TOPICS = [
  {id:"hello", emo:"👋", name:"שלום והיכרות", items:[
   ["Hello","שלום","👋"],["Hi","היי","😊"],["My name is Eliya","קוראים לי אליה","🌸"],
@@ -285,6 +320,7 @@ let micState="idle", micGen=0, rec=null, micTimers=[], micFinal="", micInterim="
 
 function show(id){ ["home","practice","summary"].forEach(s=>$(s).classList.toggle("hidden", s!==id)); window.scrollTo(0,0); }
 function renderHome(){
+  hideCelebration();
   stopMic(true); releaseWarmMic();
   $("stars").textContent=P.stars; $("streak").textContent=P.streak||0; $("level").textContent=level();
   const card=t=>{
@@ -319,23 +355,37 @@ function renderItem(){
   $("micLabel").textContent = micBroken ? "המיקרופון לא זמין כאן" : "לחצי ודברי באנגלית";
   speak(en,0.85);
 }
-// Natural American narration: pre-generated neural-voice clips in audio.js
-// (loaded lazily, cached by the browser), with device speechSynthesis only
-// as a fallback if a clip is missing or fails to play.
-let narrationAudio=null, narrationDataPromise=null;
+// Natural American narration: pre-generated neural-voice clips, one lazy
+// file per selectable voice (only the chosen voice downloads, then cached),
+// with Aria and then device speechSynthesis as fallbacks.
+const VOICES=[
+  {id:"aria",        file:"audio.js",              version:ARIA_AUDIO_VERSION, globalName:"ELIYA_AUDIO",              emo:"👩", name:"אישה חמה",   desc:"הקול המוכר"},
+  {id:"guy",         file:"audio-guy.js",          version:APP_VERSION,        globalName:"ELIYA_AUDIO_GUY",          emo:"👨", name:"גבר",        desc:"קול גברי ברור"},
+  {id:"jenny",       file:"audio-jenny.js",        version:APP_VERSION,        globalName:"ELIYA_AUDIO_JENNY",        emo:"😊", name:"קול נעים",   desc:"אישה נעימה וידידותית"},
+  {id:"michelle",    file:"audio-michelle.js",     version:APP_VERSION,        globalName:"ELIYA_AUDIO_MICHELLE",     emo:"🌸", name:"קול רך",     desc:"אישה רכה ועדינה"},
+  {id:"christopher", file:"audio-christopher.js",  version:APP_VERSION,        globalName:"ELIYA_AUDIO_CHRISTOPHER",  emo:"🧸", name:"גבר חמים",   desc:"גבר חם ורגוע"}
+];
+const VOICE_KEY="eliya-english-voice-v1";
+let selectedVoice="aria";
+try{ const v=localStorage.getItem(VOICE_KEY); if(VOICES.some(x=>x.id===v)) selectedVoice=v; }catch(e){}
+let narrationAudio=null;
+const voiceDataPromises={};
 function narrationKey(text){ return text.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,""); }
-function loadNarrationData(){
-  if(window.ELIYA_AUDIO) return Promise.resolve(window.ELIYA_AUDIO);
-  if(!narrationDataPromise){
-    narrationDataPromise=new Promise((resolve,reject)=>{
-      const s=document.createElement("script");
-      s.src="audio.js?v="+APP_VERSION; s.onload=()=>resolve(window.ELIYA_AUDIO||{});
-      s.onerror=()=>{ narrationDataPromise=null; reject(new Error("audio-load")); };
-      document.head.appendChild(s);
+function loadVoiceData(id){
+  const voice=VOICES.find(v=>v.id===id)||VOICES[0];
+  if(window[voice.globalName]) return Promise.resolve(window[voice.globalName]);
+  if(!voiceDataPromises[voice.id]){
+    voiceDataPromises[voice.id]=new Promise((resolve,reject)=>{
+      const sc=document.createElement("script");
+      sc.src=voice.file+"?v="+voice.version;
+      sc.onload=()=>resolve(window[voice.globalName]||{});
+      sc.onerror=()=>{ delete voiceDataPromises[voice.id]; reject(new Error("audio-load")); };
+      document.head.appendChild(sc);
     });
   }
-  return narrationDataPromise;
+  return voiceDataPromises[voice.id];
 }
+function loadNarrationData(){ return loadVoiceData(selectedVoice); }
 function stopNarration(){
   if(narrationAudio){ try{ narrationAudio.pause(); }catch(e){} narrationAudio=null; }
   try{ speechSynthesis.cancel(); }catch(e){}
@@ -361,20 +411,144 @@ function speakFallback(text,rate){
     speechSynthesis.speak(u);
   }catch(e){}
 }
-async function speak(text,rate){
+async function playClip(text,rate,voiceId){
+  const data=await loadVoiceData(voiceId);
+  const src=data[narrationKey(text)];
+  if(!src) return false;
+  const a=new Audio(src);
+  narrationAudio=a;
+  a.playbackRate=rate;
+  try{ a.preservesPitch=true; a.webkitPreservesPitch=true; }catch(e){}
+  a.onerror=()=>{ if(narrationAudio===a){ narrationAudio=null; speakFallback(text,rate); } };
+  await a.play();
+  return true;
+}
+async function speak(text,rate,voiceId){
   stopNarration();
   const r=rate||0.92;
+  const wanted=voiceId||selectedVoice;
   try{
-    const data=await loadNarrationData();
-    const src=data[narrationKey(text)];
-    if(!src){ speakFallback(text,r); return; }
-    const a=new Audio(src);
-    narrationAudio=a;
-    a.playbackRate=r;
-    try{ a.preservesPitch=true; a.webkitPreservesPitch=true; }catch(e){}
-    a.onerror=()=>{ if(narrationAudio===a){ narrationAudio=null; speakFallback(text,r); } };
-    await a.play();
-  }catch(e){ speakFallback(text,r); }
+    if(await playClip(text,r,wanted)) return;
+    if(wanted!=="aria" && await playClip(text,r,"aria")) return;
+    speakFallback(text,r);
+  }catch(e){
+    if(wanted!=="aria"){
+      try{ if(await playClip(text,r,"aria")) return; }catch(e2){}
+    }
+    speakFallback(text,r);
+  }
+}
+function renderVoices(){
+  const box=$("voices"); if(!box) return;
+  box.innerHTML="";
+  VOICES.forEach(v=>{
+    const card=document.createElement("div"); card.className="voiceCard";
+    const btn=document.createElement("button");
+    btn.className="voiceBtn"+(v.id===selectedVoice?" selected":"");
+    btn.innerHTML=`<span class="vemo">${v.emo}</span>${v.name}${v.id===selectedVoice?" ✓":""}<span class="vdesc">${v.desc}</span>`;
+    btn.onclick=()=>selectVoice(v.id,true);
+    const prev=document.createElement("button");
+    prev.className="voicePreview"; prev.textContent="▶";
+    prev.setAttribute("aria-label","דוגמה: "+v.name);
+    prev.onclick=async ()=>{
+      $("voiceStatus").textContent="טוענת קול… 🎧";
+      try{ await loadVoiceData(v.id); $("voiceStatus").textContent=""; }
+      catch(e){ $("voiceStatus").textContent="לא הצלחתי לטעון את הקול הזה, בדקי אינטרנט ונסי שוב 💛"; }
+      speak("Nice to meet you",0.95,v.id);
+    };
+    card.appendChild(btn); card.appendChild(prev); box.appendChild(card);
+  });
+}
+async function selectVoice(id,announce){
+  selectedVoice=id;
+  try{ localStorage.setItem(VOICE_KEY,id); }catch(e){}
+  renderVoices();
+  if(!announce) return;
+  const v=VOICES.find(x=>x.id===id);
+  $("voiceStatus").textContent="טוענת קול… 🎧";
+  try{
+    await loadVoiceData(id);
+    $("voiceStatus").textContent=`הקול "${v.name}" מוכן ✓`;
+    speak("Nice to meet you",0.95,id);
+  }catch(e){
+    $("voiceStatus").textContent="לא הצלחתי לטעון את הקול הזה, בינתיים אקריא בקול המוכר 💛";
+  }
+}
+
+// ---------- Success celebration (>=80%) ----------
+function percentFromAvg(avg){ return Math.round((avg||0)*100); }
+function shouldCelebrate(percent){ return percent>=80; }
+let celebCtx=null, celebSources=[], celebTimer=null;
+function stopCelebrationSound(){
+  celebSources.forEach(src=>{ try{ src.stop(); }catch(e){} });
+  celebSources=[];
+}
+function playSuccessSound(){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return;
+    if(!celebCtx) celebCtx=new AC();
+    if(celebCtx.state==="suspended") celebCtx.resume();
+    stopCelebrationSound();
+    const t0=celebCtx.currentTime+0.02;
+    const master=celebCtx.createGain(); master.gain.value=0.9; master.connect(celebCtx.destination);
+    // Bright little arpeggio: C5 E5 G5 C6
+    [523.25,659.25,783.99,1046.5].forEach((freq,i)=>{
+      const osc=celebCtx.createOscillator(), g=celebCtx.createGain();
+      osc.type="triangle"; osc.frequency.value=freq;
+      const start=t0+i*0.11;
+      g.gain.setValueAtTime(0,start);
+      g.gain.linearRampToValueAtTime(0.16,start+0.02);
+      g.gain.exponentialRampToValueAtTime(0.001,start+0.55);
+      osc.connect(g); g.connect(master);
+      osc.start(start); osc.stop(start+0.6);
+      celebSources.push(osc);
+    });
+    // Soft applause: short filtered-noise clap bursts
+    const noiseLen=Math.floor(celebCtx.sampleRate*0.09);
+    const noiseBuf=celebCtx.createBuffer(1,noiseLen,celebCtx.sampleRate);
+    const ch=noiseBuf.getChannelData(0);
+    for(let i=0;i<noiseLen;i++) ch[i]=(Math.random()*2-1)*(1-i/noiseLen);
+    for(let i=0;i<14;i++){
+      const src=celebCtx.createBufferSource(); src.buffer=noiseBuf;
+      const bp=celebCtx.createBiquadFilter(); bp.type="bandpass";
+      bp.frequency.value=1100+Math.random()*900; bp.Q.value=1.1;
+      const g=celebCtx.createGain();
+      const start=t0+0.25+Math.random()*0.95;
+      g.gain.setValueAtTime(0,start);
+      g.gain.linearRampToValueAtTime(0.10,start+0.012);
+      g.gain.exponentialRampToValueAtTime(0.001,start+0.09);
+      src.connect(bp); bp.connect(g); g.connect(master);
+      src.start(start); src.stop(start+0.1);
+      celebSources.push(src);
+    }
+  }catch(e){}
+}
+function hideCelebration(){
+  const el=$("celebrate"); if(el) el.classList.add("hidden");
+  if(celebTimer){ clearTimeout(celebTimer); celebTimer=null; }
+  stopCelebrationSound();
+}
+function showCelebration(percent){
+  const el=$("celebrate"); if(!el) return;
+  $("celebText").textContent=`🎉 כל הכבוד, אליה! ${percent}%`;
+  const conf=$("confetti"); conf.innerHTML="";
+  const colors=["#e5484d","#12a594","#3e63dd","#ffd43b","#f783ac","#9775fa"];
+  for(let i=0;i<36;i++){
+    const piece=document.createElement("span");
+    piece.className="confettiPiece";
+    piece.style.left=(Math.random()*100)+"%";
+    piece.style.background=colors[i%colors.length];
+    piece.style.animationDuration=(1.4+Math.random()*0.9)+"s";
+    piece.style.animationDelay=(Math.random()*0.35)+"s";
+    if(i%3===0) piece.style.borderRadius="50%";
+    conf.appendChild(piece);
+  }
+  el.classList.remove("hidden");
+  playSuccessSound();
+  try{ if(navigator.vibrate) navigator.vibrate([60,40,60,40,120]); }catch(e){}
+  if(celebTimer) clearTimeout(celebTimer);
+  celebTimer=setTimeout(hideCelebration,2200);
 }
 $("slowBtn").onclick=()=>{ stopMic(true); speak(item()[0],0.62); };
 $("normalBtn").onclick=()=>{ stopMic(true); speak(item()[0],1.0); };
@@ -385,18 +559,20 @@ $("nextBtn").onclick=advance;
 $("selfBtn").onclick=()=>award(words(item()[0]).length, words(item()[0]).length, true);
 
 function advance(){
+  hideCelebration();
   idx++;
   if(idx>=topic.items.length) return summary();
   renderItem();
 }
-function award(good,total,self,outcome){
+function award(good,total,self,outcome,percent){
   const key=topic.id+":"+idx;
   const first=!P.done[key];
-  const earned = outcome==="correct"||good===total ? 2 : (outcome==="close"||good>0 ? 1 : 0);
+  const earned = outcome==="correct"||good===total||(percent!=null&&shouldCelebrate(percent)) ? 2 : (outcome==="close"||good>0 ? 1 : 0);
   if(first && earned>0){ P.done[key]=true; P.stars+=earned; sessionStars+=earned; save(); }
   if(earned>0 && !sessionDone.includes(item()[0])) sessionDone.push(item()[0]);
   const fb=$("feedback");
-  if(outcome==="correct"||good===total) fb.textContent = ["🌟 מושלם, אליה!","🎉 כל הכבוד!","💛 אמרת את זה מצוין!"][Math.floor(Math.random()*3)] + (first&&earned?` +${earned} כוכבים`:"");
+  if(percent!=null&&shouldCelebrate(percent)) fb.textContent = `🎉 כל הכבוד, אליה! ${percent}%` + (first&&earned?` +${earned} כוכבים`:"");
+  else if(outcome==="correct"||good===total) fb.textContent = ["🌟 מושלם, אליה!","🎉 כל הכבוד!","💛 אמרת את זה מצוין!"][Math.floor(Math.random()*3)] + (first&&earned?` +${earned} כוכבים`:"");
   else if(outcome==="close"||good>0) fb.textContent="👏 קרוב מאוד! שמעי שוב לאט ונסי עוד פעם, את כמעט שם";
   else if(outcome==="notcaptured") fb.textContent="💛 לא הצלחתי לשמוע הפעם, לחצי שוב, חכי לירוק ודברי קרוב לטלפון";
   else fb.textContent="💛 לא נורא, שמעי שוב לאט ונסי עוד פעם";
@@ -522,8 +698,10 @@ function showResult(engineLabel,heardText,meta){
     el.classList.toggle("good",s>=0.8);
     el.classList.toggle("retry",s<0.8);
   });
-  logTest(engineLabel,target,heardText,m.outcome,meta);
-  award(m.good,m.total,false,m.outcome);
+  const percent=percentFromAvg(m.avg);
+  logTest(engineLabel,target,heardText,m.outcome,(meta?meta+" | ":"")+"score:"+percent+"%");
+  award(m.good,m.total,false,m.outcome,percent);
+  if(shouldCelebrate(percent)) showCelebration(percent);
   return m;
 }
 
@@ -1149,6 +1327,7 @@ async function startGoogle(){
 
 
 $("micBtn").onclick = ()=>{
+  hideCelebration();
   if(micState==="live"){ finishMic("tap"); return; }
   if(micState==="opening"){ stopMic(true); return; }
   if(micState==="stopping") return;
@@ -1165,6 +1344,8 @@ $("dlBtn").onclick = async ()=>{
   catch(e){ /* status already shown */ }
   $("dlBtn").disabled=false;
 };
+renderVoices();
+$("celebrate").onclick=hideCelebration;
 initSettingsUI();
 initEngineStatus();
 if("speechSynthesis" in window) speechSynthesis.getVoices();
